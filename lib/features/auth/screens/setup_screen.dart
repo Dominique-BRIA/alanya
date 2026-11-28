@@ -15,6 +15,7 @@ import '../auth_repository.dart';
 import '../../../widgets/saisie_pays_numero.dart';
 import 'fin_inscription_screen.dart';
 import 'restauration_screen.dart';
+import '../../../services/e2ee/e2ee_sauvegarde.dart' show retenirCodePourSauvegarde;
 
 /* 🔴 LA LISTE DE PAYS CODÉE EN DUR A ÉTÉ RETIRÉE LE 25/08/2026.
  *
@@ -203,6 +204,9 @@ class _SetupScreenState extends State<SetupScreen> {
        * restaurer. Il n'est gardé nulle part.
        */
       final motDePasse = _passwordCtrl.text;
+      // Le même code ouvrira la sauvegarde (28/11/2026) : elle naît avec.
+      final codeNeuf = widget.idRecuperation;
+      if (codeNeuf != null && codeNeuf.isNotEmpty) retenirCodePourSauvegarde(codeNeuf);
       unawaited(Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => RestaurationScreen(motDePasse: motDePasse),

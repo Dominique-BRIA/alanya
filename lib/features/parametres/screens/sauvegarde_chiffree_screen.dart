@@ -72,23 +72,11 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
 
   /* ══════════════ ACTIONS ══════════════ */
 
-  /// Ajoute une clé de récupération à une archive déjà ouverte.
-  ///
-  /// ⚠️ RIEN N'EST RECHIFFRÉ : on ré-enveloppe 32 octets. Une archive de cent
-  /// mégaoctets gagne une serrure en quelques millisecondes.
-  Future<void> _nouvelleCle() => _avec(() async {
-        final cle = await context.e2ee?.sauvegarde.ajouterCleRecuperation();
-        if (!mounted) return;
-        if (cle == null) {
-          showAppSnackBar(
-            "La sauvegarde n'est pas ouverte sur cet appareil. "
-            "Restaurez-la d'abord avec votre clé de récupération.",
-          );
-          return;
-        }
-        await _montrerCle(cle);
-        await _relire();
-      });
+  /*
+   * ⚠️ PLUS DE « CRÉER UNE CLÉ DE RÉCUPÉRATION » (28/11/2026) : un seul code
+   * pour tout, celui du compte (Réglages › Code de récupération). Les 12 mots
+   * déjà notés ouvrent toujours, par « Restaurer avec mon code ».
+   */
 
   /// CRÉE L'ARCHIVE, AVEC SES DEUX SERRURES.
   ///
@@ -121,8 +109,8 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
           final cle =
               await pile.sauvegarde.activerAvecDeuxSerrures(mdp, pile.coffre);
           if (!mounted) return;
-          // `null` : une archive existait déjà et vient d'être ouverte — il n'y
-          // a pas de NOUVELLE clé de récupération à montrer.
+          // Plus de 12 mots (28/11/2026) : `cle` reste nulle ; le code du
+          // compte se relie par la veille.
           if (cle != null) await _montrerCle(cle);
           await _relire();
         } catch (e) {
@@ -191,9 +179,10 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
         final saisie = await _demanderTexte(
           titre: 'Restaurer la sauvegarde',
           explication:
-              'Saisissez vos douze mots. Majuscules et espaces en trop ne '
-              'posent pas de problème.',
-          champ: 'Clé de récupération',
+              'Saisissez votre code de récupération (ou vos douze mots, si '
+              'vous en avez). Majuscules et espaces en trop ne posent pas de '
+              'problème.',
+          champ: 'Code de récupération',
         );
         if (saisie == null || saisie.isEmpty) return;
 
@@ -201,7 +190,7 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
             .ouvrirParRecuperation(saisie, pile.coffre);
         if (!mounted) return;
         if (!ok) {
-          showAppSnackBar("Ces mots n'ouvrent pas la sauvegarde.");
+          showAppSnackBar("Ce code n'ouvre pas la sauvegarde.");
           return;
         }
         // Relier l'archive au mot de passe actuel (27/11/2026) : sans cela,
@@ -467,7 +456,13 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
                  * rouge. Une serrure absente n'est pas une panne : c'est un
                  * choix que l'utilisateur n'a pas encore fait.
                  */
-                for (final t in const ['motdepasse', 'recuperation', 'trousseau'])
+                for (final t in [
+                  'motdepasse',
+                  'code',
+                  // Les 12 mots ne se créent plus : montrés seulement s'ils sont là.
+                  if (_a('recuperation')) 'recuperation',
+                  'trousseau',
+                ])
                   ListTile(
                     dense: true,
                     leading: Icon(
@@ -477,7 +472,8 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
                     ),
                     title: Text(switch (t) {
                       'motdepasse' => 'Mot de passe',
-                      'recuperation' => 'Clé de récupération',
+                      'code' => 'Code de récupération',
+                      'recuperation' => 'Clé de 12 mots',
                       _ => 'Trousseau de l’appareil',
                     }),
                   ),
@@ -497,17 +493,9 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                if (active)
-                  FilledButton(
-                    onPressed: _occupe ? null : _nouvelleCle,
-                    child: Text(_a('recuperation')
-                        ? 'Remplacer ma clé de récupération'
-                        : 'Créer une clé de récupération'),
-                  ),
-                if (active) const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: _occupe ? null : _restaurerAvecCle,
-                  child: const Text('Restaurer avec ma clé de récupération'),
+                  child: const Text('Restaurer avec mon code de récupération'),
                 ),
                 /*
                  * 🔴 LA SORTIE LA PLUS ÉVIDENTE MANQUAIT. L'écran ne proposait que

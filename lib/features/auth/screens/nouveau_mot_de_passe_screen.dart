@@ -8,6 +8,7 @@ import '../../../theme/alanya_theme.dart';
 import '../../../widgets/back_app_bar.dart';
 import '../../../widgets/motif_background.dart';
 import '../auth_repository.dart';
+import '../../../services/e2ee/e2ee_sauvegarde.dart' show retenirCodePourSauvegarde;
 import '../../../core/erreur_lisible.dart';
 
 /// SECOND écran de la reprise par code de récupération : le nouveau mot de
@@ -91,6 +92,9 @@ class _NouveauMotDePasseScreenState extends State<NouveauMotDePasseScreen> {
             alanyaId: widget.alanyaId,
             newPassword: motDePasse,
           );
+      // 🔴 Le même code rouvre la sauvegarde (28/11/2026) : gardé en mémoire,
+      // il servira à la connexion qui suit, sans rien redemander.
+      retenirCodePourSauvegarde(widget.idRecuperation);
       if (!mounted) return;
       showAppSnackBar(tr(context, 'recovery_id_reset_done'));
       // Retour à l'accueil, pas à l'écran précédent : le code de récupération

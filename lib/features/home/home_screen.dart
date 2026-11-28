@@ -1,5 +1,5 @@
 import '../../core/crash_journal.dart';
-import '../parametres/invitation_cle_recuperation.dart';
+import '../parametres/code_recuperation_unique.dart';
 import '../parametres/veille_sauvegarde.dart';
 import '../chat/preparations_envoi.dart';
 import '../media/media_repository.dart';
@@ -289,8 +289,8 @@ class _HomeScreenState extends State<HomeScreen> {
       // à partager (voir CrashJournal).
       await CrashJournal.verifierAuDemarrage(context);
       if (!mounted) return;
-      // Noter sa clé de récupération, proposé une seule fois (27/11/2026).
-      await InvitationCleRecuperation.peutEtreProposer(context);
+      // Le code de récupération (28/11/2026) : relié en fond, ou fenêtre unique.
+      await CodeRecuperationUnique.peutEtreProposer(context);
       if (!mounted) return;
       // La sauvegarde entre mes appareils : clé demandée, clé à transmettre,
       // serrure à refaire (27/11/2026).

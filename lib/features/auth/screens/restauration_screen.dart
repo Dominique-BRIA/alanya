@@ -63,6 +63,8 @@ class _RestaurationScreenState extends State<RestaurationScreen> {
   bool _attente = false;
   bool _refusParAppareil = false;
   bool _motsVisibles = false;
+  /// La sauvegarde a encore une serrure « 12 mots » : la saisie les accepte.
+  bool _avecMots = false;
   String? _idDemande;
 
   /*
@@ -263,7 +265,10 @@ class _RestaurationScreenState extends State<RestaurationScreen> {
     if (r.issue == IssueConnexion.fermee) {
       final rt = context.read<RealtimeClient>();
       final reportee = await _propositionReportee();
-      final avecCle = await pile.sauvegarde.aUneCleDeRecuperation();
+      // Le code du compte (28/11/2026), ou les 12 mots pour qui les a.
+      final secrets = await pile.sauvegarde.secretsDeRecuperation();
+      final avecCle = secrets.code || secrets.mots;
+      _avecMots = secrets.mots;
       // La demande aux autres appareils part dans tous les cas (couche C).
       final id = await pile.sauvegarde.demanderCleAuxAppareils(
         appareil: await DeviceRegistry.instance.deviceId(),
@@ -496,12 +501,12 @@ class _RestaurationScreenState extends State<RestaurationScreen> {
         const SizedBox(height: 20),
         TextField(
           controller: _mots,
-          minLines: 2,
-          maxLines: 3,
+          minLines: _avecMots ? 2 : 1,
+          maxLines: _avecMots ? 3 : 1,
           autocorrect: false,
           enableSuggestions: false,
           decoration: InputDecoration(
-            labelText: tr(context, 'arch_cle_saisie'),
+            labelText: tr(context, _avecMots ? 'arch_cle_saisie_ou_mots' : 'arch_cle_saisie'),
             border: const OutlineInputBorder(),
             errorText: _erreur,
           ),

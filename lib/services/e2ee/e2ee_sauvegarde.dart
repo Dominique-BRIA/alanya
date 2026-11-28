@@ -72,8 +72,47 @@ Uint8List _ouvrirIsole((String, Serrure) a) => ouvrirArchive(a.$1, a.$2);
 Serrure _poserIsole((Uint8List, String) a) =>
     poserSerrure(a.$1, TypeSerrure.motdepasse, a.$2);
 
-({Uint8List maitresse, List<Serrure> serrures}) _creerIsole(String mdp) =>
-    creerArchive({TypeSerrure.motdepasse: mdp});
+({Uint8List maitresse, List<Serrure> serrures}) _creerIsole((String, String?) a) =>
+    creerArchive({
+      TypeSerrure.motdepasse: a.$1,
+      if (a.$2 != null && a.$2!.isNotEmpty) TypeSerrure.code: a.$2!,
+    });
+
+Serrure _poserCodeIsole((Uint8List, String) a) =>
+    poserSerrure(a.$1, TypeSerrure.code, a.$2);
+
+/* ══════════════ LE CODE EN ATTENTE (28/11/2026) ══════════════ */
+
+/*
+ * 🔴 UN SEUL CODE POUR TOUT — décision du user, 28/11/2026. Le code de
+ * récupération du compte, montré à la fin de l'inscription, réinitialise le
+ * mot de passe ET rouvre la sauvegarde. Les 12 mots ne se créent plus ; celles
+ * qui existent s'ouvrent toujours. Jumeau du web (`e2ee-sauvegarde.ts`).
+ *
+ * Le code en clair ne vit qu'ici, EN MÉMOIRE, le temps qu'il serve : entre la
+ * fin de l'inscription et la création de la sauvegarde, ou entre une reprise
+ * par le code et la connexion qui suit. Jamais sur le disque. Il s'efface de
+ * lui-même au bout de dix minutes.
+ */
+String? _codeEnAttente;
+Timer? _minuteurCode;
+
+/// Garde le code en mémoire, le temps qu'il serve à la sauvegarde.
+void retenirCodePourSauvegarde(String code) {
+  final propre = normaliserCodeRecuperation(code);
+  _codeEnAttente = propre.isEmpty ? null : propre;
+  _minuteurCode?.cancel();
+  _minuteurCode = Timer(const Duration(minutes: 10), _oublierCodeRetenu);
+}
+
+void _oublierCodeRetenu() {
+  _codeEnAttente = null;
+  _minuteurCode?.cancel();
+  _minuteurCode = null;
+}
+
+/// Ce que la veille doit faire du code — voir `relierCodeSiPossible`.
+enum IssueCode { fait, rien, attendre, aGenerer }
 
 /* ══════════════ LE BLOC DE CONTRÔLE (27/11/2026) ══════════════ */
 
@@ -360,10 +399,14 @@ class E2eeSauvegarde {
       // sauf si le compte l'a refusée. Rien à restaurer dans les deux cas.
       if (etat.refusee) return rien;
       try {
-        final a = await compute(_creerIsole, motDePasse);
+        // Le code de l'inscription, s'il attend encore : la sauvegarde naît
+        // avec ses deux serrures (28/11/2026).
+        final code = _codeEnAttente;
+        final a = await compute(_creerIsole, (motDePasse, code));
         for (final s in a.serrures) {
           await _poser(s);
         }
+        if (code != null) _oublierCodeRetenu();
         _maitresse = a.maitresse;
         await coffre.rangerMaitresse(a.maitresse);
         // La clé vient d'être tirée : la bonne par définition (27/11/2026).
@@ -396,23 +439,45 @@ class E2eeSauvegarde {
     if (_maitresse == null) {
       final mdp = etat.serrures.where((s) => s.type == 'motdepasse');
       /*
-       * ⚠️ ARCHIVE FERMÉE : elle n'a qu'une clé de récupération que cet
-       * appareil n'a jamais eue, ou ce mot de passe n'est plus le sien. C'est
-       * à l'utilisateur de donner la clé — l'écran le lui propose.
+       * ⚠️ ARCHIVE FERMÉE : ce mot de passe n'est plus le sien, ou elle n'a
+       * que des serrures que cet appareil ne sait pas ouvrir seul. L'écran
+       * propose alors le code de récupération.
        */
-      if (mdp.isEmpty) return fermee;
-      try {
-        // AES-GCM authentifie : un échec ici veut dire « mauvais mot de passe ».
-        _maitresse = await compute(_ouvrirIsole, (motDePasse, mdp.first));
-      } catch (_) {
-        _maitresse = null;
-        return fermee;
+      var parMotDePasse = false;
+      if (mdp.isNotEmpty) {
+        try {
+          // AES-GCM authentifie : un échec ici veut dire « mauvais mot de passe ».
+          _maitresse = await compute(_ouvrirIsole, (motDePasse, mdp.first));
+          parMotDePasse = true;
+        } catch (_) {
+          _maitresse = null;
+        }
+      }
+      if (!parMotDePasse) {
+        /*
+         * 🔴 MOT DE PASSE OUBLIÉ, REPRIS PAR LE CODE (28/11/2026). La serrure
+         * « mot de passe » garde l'ANCIEN ; le code qui vient de servir à la
+         * reprise ouvre la serrure « code ». On relie ensuite la sauvegarde au
+         * NOUVEAU mot de passe : les appareils suivants n'auront rien à faire.
+         */
+        final code = _codeEnAttente;
+        final serrureCode = etat.serrures.where((s) => s.type == 'code');
+        if (code == null || serrureCode.isEmpty) return fermee;
+        try {
+          _maitresse = await compute(_ouvrirIsole, (code, serrureCode.first));
+        } catch (_) {
+          _maitresse = null;
+          return fermee;
+        }
+        _oublierCodeRetenu();
       }
       await coffre.rangerMaitresse(_maitresse!);
-      // Elle vient de s'ouvrir avec ce mot de passe : la clé est la bonne. Si
-      // le serveur la dit antérieure au dernier changement, on la repose pour
-      // que la question ne revienne pas (27/11/2026).
-      if (_perimeeSelonDates(mdp.first)) {
+      if (!parMotDePasse) {
+        await relierAuMotDePasse(motDePasse, compte: compte);
+      } else if (_perimeeSelonDates(mdp.first)) {
+        // Elle vient de s'ouvrir avec ce mot de passe : la clé est la bonne. Si
+        // le serveur la dit antérieure au dernier changement, on la repose pour
+        // que la question ne revienne pas (27/11/2026).
         unawaited(relierAuMotDePasse(motDePasse));
       }
       unawaited(_marquerEprouvee(compte));
@@ -487,9 +552,26 @@ class E2eeSauvegarde {
     try {
       final etat = await lireCoffre();
       final rec = etat.serrures.where((s) => s.type == 'recuperation');
-      if (rec.isEmpty) return false;
-
-      final cle = ouvrirArchive(normaliserCleRecuperation(saisie), rec.first);
+      final serrureCode = etat.serrures.where((s) => s.type == 'code');
+      /*
+       * Le code du compte (28/11/2026) ou les 12 mots, selon ce qui est saisi :
+       * un ou deux groupes de caractères, c'est le code ; une douzaine de mots,
+       * c'est l'ancienne clé.
+       */
+      final nbMots = saisie.trim().split(RegExp(r'\s+')).where((m) => m.isNotEmpty).length;
+      final code = normaliserCodeRecuperation(saisie);
+      Uint8List? cle;
+      if (serrureCode.isNotEmpty && code.length == 10 && nbMots <= 3) {
+        try {
+          cle = await compute(_ouvrirIsole, (code, serrureCode.first));
+        } catch (_) {
+          cle = null;
+        }
+      }
+      if (cle == null) {
+        if (rec.isEmpty || nbMots <= 3) return false;
+        cle = ouvrirArchive(normaliserCleRecuperation(saisie), rec.first);
+      }
       _maitresse = cle;
       await coffre.rangerMaitresse(cle);
 
@@ -505,7 +587,7 @@ class E2eeSauvegarde {
        * chaque nouvel appareil.
        */
       if (motDePasse != null && motDePasse.isNotEmpty) {
-        await _poser(poserSerrure(cle, TypeSerrure.motdepasse, motDePasse));
+        await _poser(await compute(_poserIsole, (cle, motDePasse)));
       }
       return true;
     } catch (_) {
@@ -633,6 +715,92 @@ class E2eeSauvegarde {
     } catch (_) {
       return false;
     }
+  }
+
+  /* ══════════════ LA SERRURE « CODE » (28/11/2026) ══════════════ */
+
+  /// Pose (ou remplace) la serrure « code ». La clé doit être prouvée, comme
+  /// pour la serrure « contacts ». Faux sinon. Argon2id, dans un isolat.
+  Future<bool> poserSerrureCode(String code, String compte) async {
+    final propre = normaliserCodeRecuperation(code);
+    if (propre.isEmpty) return false;
+    try {
+      final etat = await lireCoffre();
+      if (etat.serrures.isEmpty) return false;
+      final m = await _cleProuvee(compte);
+      if (m == null) return false;
+      await _poser(await compute(_poserCodeIsole, (m, propre)));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Ce qui peut rouvrir la sauvegarde sans mot de passe : le code, les 12 mots.
+  Future<({bool code, bool mots})> secretsDeRecuperation() async {
+    try {
+      final serrures = (await lireCoffre()).serrures;
+      return (
+        code: serrures.any((s) => s.type == 'code'),
+        mots: serrures.any((s) => s.type == 'recuperation'),
+      );
+    } catch (_) {
+      return (code: false, mots: false);
+    }
+  }
+
+  /// Ce que la veille doit faire du code (28/11/2026). Jumeau du web.
+  ///
+  ///  - `fait` / `rien` : relié, ou rien à relier ;
+  ///  - `attendre` : une sauvegarde existe sans serrure « code », mais elle
+  ///    n'est pas (encore) ouverte ici : on repassera ;
+  ///  - `aGenerer` : le compte n'a pas de code, ou la sauvegarde ouverte ici
+  ///    n'a pas de serrure « code » et le code ne se lit plus (haché) : il faut
+  ///    en générer un neuf, mot de passe à l'appui — la fenêtre unique.
+  ///
+  /// Les trois cas des comptes d'avant :
+  ///  ① un code d'avant, encore en clair : relié en fond, puis haché (PUT) ;
+  ///  ② pas de code : `aGenerer` ;
+  ///  ③ les 12 mots : leur serrure reste et s'ouvre toujours ; le code
+  ///    s'ajoute par ① ou ②.
+  ///
+  /// ⚠️ NE LÈVE JAMAIS. La route du code n'admet que 10 appels par minute : on
+  /// ne l'interroge que si la sauvegarde n'a pas déjà sa serrure « code ».
+  Future<IssueCode> relierCodeSiPossible(String compte) async {
+    try {
+      final etat = await lireCoffre();
+      final serrures = etat.serrures;
+      final sauvegardeIci = _maitresse != null && serrures.isNotEmpty;
+
+      final enAttente = _codeEnAttente;
+      if (sauvegardeIci && enAttente != null && await poserSerrureCode(enAttente, compte)) {
+        _oublierCodeRetenu();
+        return IssueCode.fait;
+      }
+      if (serrures.any((s) => s.type == 'code')) return IssueCode.rien;
+
+      final r = await _api('GET', '/api/account/recovery-id', null);
+      if (r['aCode'] == false) return IssueCode.aGenerer;
+      if (serrures.isEmpty) return IssueCode.rien;
+      if (!sauvegardeIci) return IssueCode.attendre;
+      final aRelier = r['codeARelier'];
+      if (aRelier is String && aRelier.isNotEmpty) {
+        if (!await poserSerrureCode(aRelier, compte)) return IssueCode.attendre;
+        await _api('PUT', '/api/account/recovery-id', null);
+        return IssueCode.fait;
+      }
+      return IssueCode.aGenerer;
+    } catch (_) {
+      return IssueCode.rien;
+    }
+  }
+
+  /// Le code neuf (réglages, fenêtre unique) : relié tout de suite si la
+  /// sauvegarde est ouverte ici, sinon gardé en mémoire pour la veille.
+  Future<bool> relierCodeNeuf(String code, String compte) async {
+    if (await poserSerrureCode(code, compte)) return true;
+    retenirCodePourSauvegarde(code);
+    return false;
   }
 
   /* ══════════════ COUCHE B : LA SERRURE PÉRIMÉE ══════════════ */
@@ -884,17 +1052,21 @@ class E2eeSauvegarde {
       return null;
     }
 
-    final cle = tirerCleRecuperation();
-    final a = creerArchive({
-      TypeSerrure.motdepasse: motDePasse,
-      TypeSerrure.recuperation: cle,
-    });
+    /*
+     * ⚠️ PLUS DE 12 MOTS (28/11/2026) : un seul code pour tout, celui du
+     * compte. La sauvegarde naît avec la serrure « mot de passe », et la
+     * serrure « code » si le code attend encore en mémoire ; sinon la veille
+     * la reliera. Rend donc toujours `null`.
+     */
+    final code = _codeEnAttente;
+    final a = await compute(_creerIsole, (motDePasse, code));
     for (final s in a.serrures) {
       await _poser(s);
     }
+    if (code != null) _oublierCodeRetenu();
     _maitresse = a.maitresse;
     await coffre.rangerMaitresse(a.maitresse);
-    return cle;
+    return null;
   }
 
   /// Ré-enveloppe la serrure « mot de passe » avec le nouveau.

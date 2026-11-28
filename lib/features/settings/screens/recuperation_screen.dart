@@ -4,12 +4,12 @@ import 'package:provider/provider.dart';
 
 import '../../../core/api_client.dart';
 import '../../../core/app_snackbar.dart';
-import '../../../core/biometric_service.dart';
 import '../../../core/token_storage.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/alanya_theme.dart';
 import '../../../widgets/back_app_bar.dart';
 import '../../auth/auth_repository.dart';
+import '../../../services/e2ee/e2ee_fournisseur.dart';
 
 /// `Réglages ▸ Récupération du compte` : revoir son identifiant, ou ajouter une
 /// adresse après coup.
@@ -32,6 +32,8 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
   /// L'identifiant, une fois la biométrie franchie. Nul tant qu'il n'a pas été
   /// demandé — il n'est JAMAIS chargé d'avance.
   String? _idRecuperation;
+  /// Le code neuf n'a pas pu être relié ici : la sauvegarde n'y est pas ouverte.
+  bool _attenteSauvegarde = false;
   bool _aAdresse = false;
   bool _etatCharge = false;
 
@@ -61,35 +63,47 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
     }
   }
 
-  /// Révèle l'identifiant, APRÈS confirmation biométrique.
+  /// GÉNÈRE un nouveau code, mot de passe à l'appui (28/11/2026).
   ///
-  /// ⚠️ La biométrie n'est pas une garantie serveur — un client modifié s'en
-  /// passe. Elle protège contre la menace réelle de cet écran : un téléphone
-  /// déverrouillé laissé quelques secondes à portée de quelqu'un.
-  ///
-  /// `authenticateWithFallback` et non `authenticate` : sur un appareil sans
-  /// capteur, ou dont l'empreinte ne passe pas, le code de verrouillage de
-  /// l'appareil fait l'affaire. Sans repli, l'utilisateur serait enfermé
-  /// dehors de son propre code de récupération.
-  Future<void> _reveler() async {
-    final ok = await BiometricService.authenticateWithFallback();
-    if (!ok) return;
-    if (!mounted) return;
+  /// 🔴 ON NE PEUT PLUS LE REVOIR : il ouvre aussi la sauvegarde des messages,
+  /// et le serveur n'en garde que l'empreinte. Le code neuf remplace l'ancien,
+  /// puis il est relié à la sauvegarde (serrure « code ») — tout de suite si
+  /// elle est ouverte ici, sinon dès qu'elle s'y ouvrira.
+  Future<void> _generer() async {
+    final mdp = await _demanderTexte(
+      titre: tr(context, 'recovery_id_generer'),
+      corps: tr(context, 'recovery_id_generer_texte'),
+      libelle: tr(context, 'password'),
+      clavier: TextInputType.visiblePassword,
+      masque: true,
+    );
+    if (mdp == null || !mounted) return;
 
     setState(() => _chargement = true);
     try {
       final token = await context.read<TokenStorage>().accessToken;
       if (token == null || !mounted) return;
-      final res = await context.read<AuthRepository>().idRecuperation(token);
+      final res =
+          await context.read<AuthRepository>().nouveauCodeRecuperation(token, mdp);
       if (!mounted) return;
       setState(() {
         _idRecuperation = res.idRecuperation;
         _aAdresse = res.aAdresse;
+        _attenteSauvegarde = false;
       });
+      final pile = context.e2ee;
+      if (pile != null) {
+        final relie =
+            await pile.sauvegarde.relierCodeNeuf(res.idRecuperation, pile.compteId);
+        if (!relie) {
+          final archive = await pile.sauvegarde.aUneArchive();
+          if (mounted) setState(() => _attenteSauvegarde = archive);
+        }
+      }
     } on ApiException catch (e) {
       showAppSnackBar(e.message);
     } catch (_) {
-      showAppSnackBar(tr(context, 'server_unreachable'));
+      if (mounted) showAppSnackBar(tr(context, 'server_unreachable'));
     } finally {
       if (mounted) setState(() => _chargement = false);
     }
@@ -211,7 +225,7 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
           ),
           TextButton(
             onPressed: () {
-              final v = ctrl.text.trim();
+              final v = masque ? ctrl.text : ctrl.text.trim();
               if (v.isEmpty) return;
               Navigator.of(d).pop(v);
             },
@@ -236,6 +250,12 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             if (id != null) ...[
+              Text(
+                tr(context, 'recovery_id_nouveau'),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: muted),
+              ),
+              const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.symmetric(vertical: 20),
                 decoration: BoxDecoration(
@@ -243,7 +263,7 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  "${id.substring(0, 5)} ${id.substring(5)}",
+                  id.length == 10 ? "${id.substring(0, 5)} ${id.substring(5)}" : id,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 24,
@@ -259,26 +279,23 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
                 icon: const Icon(Icons.copy_outlined, size: 18),
                 label: Text(tr(context, 'recovery_id_copy')),
               ),
-            ] else if (_etatCharge && _aAdresse && !_chargement) ...[
-              // Compte ouvert AVEC une adresse : il n'a pas d'identifiant, et
-              // ce n'est pas une anomalie. On le dit plutôt que d'offrir un
-              // bouton qui ne révélerait rien.
-              Text(
-                tr(context, 'recovery_id_none'),
-                textAlign: TextAlign.center,
-                style: TextStyle(color: muted),
-              ),
+              if (_attenteSauvegarde)
+                Text(
+                  tr(context, 'recovery_id_attente'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: muted, fontSize: 13),
+                ),
             ] else ...[
               Text(
-                tr(context, 'security_recovery_id_sub'),
+                tr(context, 'recovery_id_generer_texte'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: muted),
               ),
               const SizedBox(height: 20),
               ElevatedButton.icon(
-                onPressed: _chargement ? null : _reveler,
-                icon: const Icon(Icons.fingerprint),
-                label: Text(tr(context, 'recovery_id_unlock')),
+                onPressed: _chargement ? null : _generer,
+                icon: const Icon(Icons.key_outlined),
+                label: Text(tr(context, 'recovery_id_generer')),
               ),
             ],
 

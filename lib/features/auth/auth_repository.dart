@@ -92,17 +92,19 @@ class AuthRepository {
     );
   }
 
-  /// L'identifiant de récupération du compte connecté, ou `null` s'il n'en a
-  /// pas (compte ouvert avec une adresse).
+  /// GÉNÈRE un nouveau code de récupération, mot de passe à l'appui
+  /// (28/11/2026). L'ancien cesse de marcher. Le code est rendu UNE fois : le
+  /// serveur n'en garde que l'empreinte, car il ouvre aussi la sauvegarde.
   ///
-  /// ⚠️ À N'APPELER QU'APRÈS une confirmation biométrique : la réponse est un
-  /// secret équivalent à un mot de passe.
-  Future<({String? idRecuperation, bool aAdresse})> idRecuperation(
-      String accessToken) async {
-    final data =
-        await _api.get("/api/account/recovery-id", bearer: accessToken);
+  /// ⚠️ LE MOT DE PASSE EST VÉRIFIÉ PAR LE SERVEUR, et pas seulement la
+  /// biométrie : un code permet de reprendre le compte et ses messages.
+  Future<({String idRecuperation, bool aAdresse})> nouveauCodeRecuperation(
+      String accessToken, String motDePasse) async {
+    final data = await _api.post(
+        "/api/account/recovery-id", {"password": motDePasse},
+        bearer: accessToken);
     return (
-      idRecuperation: data["idRecuperation"] as String?,
+      idRecuperation: data["idRecuperation"] as String,
       aAdresse: (data["aAdresse"] as bool?) ?? false,
     );
   }
