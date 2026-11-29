@@ -98,6 +98,7 @@ class _FenetreCode extends StatefulWidget {
 class _FenetreCodeState extends State<_FenetreCode> {
   final _mdp = TextEditingController();
   String? _code;
+  bool _envoye = false;
   bool _note = false;
   bool _occupe = false;
   String? _erreur;
@@ -123,12 +124,15 @@ class _FenetreCodeState extends State<_FenetreCode> {
           await context.read<AuthRepository>().nouveauCodeRecuperation(token, mdp);
       if (!mounted) return;
       _mdp.clear();
-      setState(() => _code = res.idRecuperation);
+      setState(() {
+        _code = res.idRecuperation;
+        _envoye = res.aAdresse;
+      });
       // Relié tout de suite si la sauvegarde est ouverte ici ; sinon gardé en
       // mémoire pour la veille, le temps qu'elle s'ouvre.
       final pile = context.e2ee;
       if (pile != null) {
-        unawaited(pile.sauvegarde.relierCodeNeuf(res.idRecuperation, pile.compteId));
+        unawaited(pile.sauvegarde.relierCodeNeuf(res.idRecuperation, pile.compteId, motDePasse: mdp));
       }
     } on ApiException catch (e) {
       if (mounted) setState(() => _erreur = e.message);
@@ -166,7 +170,9 @@ class _FenetreCodeState extends State<_FenetreCode> {
                   ),
                 ]
               : [
-                  Text(tr(context, 'code_unique_note')),
+                  Text(_envoye
+                      ? '${tr(context, 'code_unique_note')} ${tr(context, 'recovery_id_envoye')}'
+                      : tr(context, 'code_unique_note')),
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 16),

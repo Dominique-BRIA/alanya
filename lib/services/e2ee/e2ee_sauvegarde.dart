@@ -721,13 +721,30 @@ class E2eeSauvegarde {
 
   /// Pose (ou remplace) la serrure « code ». La clé doit être prouvée, comme
   /// pour la serrure « contacts ». Faux sinon. Argon2id, dans un isolat.
-  Future<bool> poserSerrureCode(String code, String compte) async {
+  Future<bool> poserSerrureCode(String code, String compte, {String? motDePasse}) async {
     final propre = normaliserCodeRecuperation(code);
     if (propre.isEmpty) return false;
     try {
       final etat = await lireCoffre();
       if (etat.serrures.isEmpty) return false;
-      final m = await _cleProuvee(compte);
+      var m = await _cleProuvee(compte);
+      /*
+       * 🐛 UN COMPTE NEUF N'A PAS ENCORE DE QUOI PROUVER SA CLÉ (test du
+       * 28/11/2026, jumeau du web) : ni bloc de contrôle ni clé de compte tant
+       * qu'aucun message n'est passé. Le mot de passe qu'on vient de taper
+       * ouvre la serrure « mot de passe » : c'est une preuve, et le bloc
+       * manquant se pose au passage.
+       */
+      final serrureMdp = etat.serrures.where((s) => s.type == 'motdepasse');
+      if (m == null && motDePasse != null && motDePasse.isNotEmpty && serrureMdp.isNotEmpty) {
+        try {
+          final ouverte = await compute(_ouvrirIsole, (motDePasse, serrureMdp.first));
+          m = ouverte;
+          if (_controle == null) unawaited(_deposerControle(ouverte, compte));
+        } catch (_) {
+          m = null;
+        }
+      }
       if (m == null) return false;
       await _poser(await compute(_poserCodeIsole, (m, propre)));
       return true;
@@ -797,8 +814,8 @@ class E2eeSauvegarde {
 
   /// Le code neuf (réglages, fenêtre unique) : relié tout de suite si la
   /// sauvegarde est ouverte ici, sinon gardé en mémoire pour la veille.
-  Future<bool> relierCodeNeuf(String code, String compte) async {
-    if (await poserSerrureCode(code, compte)) return true;
+  Future<bool> relierCodeNeuf(String code, String compte, {String? motDePasse}) async {
+    if (await poserSerrureCode(code, compte, motDePasse: motDePasse)) return true;
     retenirCodePourSauvegarde(code);
     return false;
   }

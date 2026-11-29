@@ -94,7 +94,7 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
       final pile = context.e2ee;
       if (pile != null) {
         final relie =
-            await pile.sauvegarde.relierCodeNeuf(res.idRecuperation, pile.compteId);
+            await pile.sauvegarde.relierCodeNeuf(res.idRecuperation, pile.compteId, motDePasse: mdp);
         if (!relie) {
           final archive = await pile.sauvegarde.aUneArchive();
           if (mounted) setState(() => _attenteSauvegarde = archive);
@@ -279,6 +279,15 @@ class _RecuperationScreenState extends State<RecuperationScreen> {
                 icon: const Icon(Icons.copy_outlined, size: 18),
                 label: Text(tr(context, 'recovery_id_copy')),
               ),
+              if (_aAdresse)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    tr(context, 'recovery_id_envoye'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: muted, fontSize: 13),
+                  ),
+                ),
               if (_attenteSauvegarde)
                 Text(
                   tr(context, 'recovery_id_attente'),
