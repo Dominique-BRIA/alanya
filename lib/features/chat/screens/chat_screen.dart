@@ -7999,9 +7999,8 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _ouvreFicheMentionne(MentionMessage mention) =>
       _ouvreFicheMembre(mention.userId, repli: mention.libelle);
 
-  /// La fiche d'un membre du groupe — depuis une @mention ou le nom de
-  /// l'expéditeur (14/11/2026, comme l'application de référence). Moi : mon
-  /// profil, car la fiche propose bloquer et signaler, absurdes sur soi.
+  /// Un membre du groupe — depuis une @mention ou le nom de l'expéditeur :
+  /// la conversation à deux avec lui (05/12/2026). Moi : mon profil.
   ///
   /// ⚠️ JAMAIS `convId` : « Message » sur la fiche doit ouvrir la discussion à
   /// deux avec ce membre, pas revenir au groupe.
@@ -8013,15 +8012,39 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     final nom = _membresCharges[userId] ?? widget.memberNames[userId] ?? repli ?? "";
-    // La MÊME fiche que depuis la discussion à deux (15/11/2026) : voir
-    // `ContactInfoScreen.ouvrirPourMembre`.
-    await ContactInfoScreen.ouvrirPourMembre(
-      context,
-      userId: userId,
-      nom: nom,
-      avatarUrl: _photosMembres[userId],
-      publicNumber: _numerosMembres[userId] ?? "",
-    );
+    /*
+     * 🔁 LA CONVERSATION À DEUX, ET NON PLUS LA FICHE (05/12/2026, demande du
+     * user) : ouvrir un membre depuis un groupe mène au MÊME écran que depuis
+     * la liste des discussions — les messages avec cette personne. Toucher son
+     * nom en haut ouvre ensuite sa fiche, comme partout. `push` et non
+     * `pushReplacement` : le retour ramène au groupe.
+     */
+    final nav = Navigator.of(context);
+    try {
+      final convId = await context.read<ChatRepository>().directAvec(userId);
+      if (!mounted) return;
+      final numero = _numerosMembres[userId];
+      await nav.push(MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          convId: convId,
+          title: nom,
+          avatarUrl: _photosMembres[userId],
+          otherUserId: userId,
+          otherPublicNumber: (numero == null || numero.isEmpty) ? null : numero,
+        ),
+      ));
+    } catch (_) {
+      // La conversation n'a pas pu être ouverte (hors ligne…) : la fiche,
+      // comme avant, plutôt que rien.
+      if (!mounted) return;
+      await ContactInfoScreen.ouvrirPourMembre(
+        context,
+        userId: userId,
+        nom: nom,
+        avatarUrl: _photosMembres[userId],
+        publicNumber: _numerosMembres[userId] ?? "",
+      );
+    }
   }
 
   /// Photo et nom de l'expéditeur, au-dessus de la PREMIÈRE bulle d'une série
