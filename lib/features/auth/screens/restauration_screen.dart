@@ -43,6 +43,23 @@ class RestaurationScreen extends StatefulWidget {
 }
 
 class _RestaurationScreenState extends State<RestaurationScreen> {
+  /*
+   * 🔐 LE TROUSSEAU PROPOSÉ D'OFFICE (06/12/2026, accord du user).
+   *
+   * Très peu de comptes posaient la serrure « trousseau de l'appareil », qui
+   * rouvre la sauvegarde d'un geste (empreinte, visage, code de l'appareil),
+   * même après un mot de passe oublié. La sauvegarde vient d'être ouverte (ou
+   * créée) ici : c'est le moment de la proposer, un seul bouton.
+   *
+   * Proposée seulement si le téléphone sait la fabriquer, si une sauvegarde
+   * existe et si CET appareil n'a pas déjà la sienne. « Plus tard » la remet
+   * à une connexion suivante, au plus tôt sept jours après. Même règle que le
+   * web (`restauration.tsx`).
+   */
+  static const _reportTrousseau = Duration(days: 7);
+  PileE2ee? _pileTrousseau;
+  bool _poseEnCours = false;
+  bool _echecTrousseau = false;
   ProgressionRestauration _progression = const ProgressionRestauration(
     EtapeRestauration.ouverture,
     0,
@@ -230,6 +247,11 @@ class _RestaurationScreenState extends State<RestaurationScreen> {
     if (!mounted) return;
     if (r.issue == IssueConnexion.restauree ||
         r.issue == IssueConnexion.rienARestaurer) {
+      // La sauvegarde est ouverte : le moment de proposer le trousseau.
+      if (await _trousseauAProposer(pile)) {
+        if (mounted) setState(() => _pileTrousseau = pile);
+        return;
+      }
       _entrer();
       return;
     }
@@ -368,6 +390,122 @@ class _RestaurationScreenState extends State<RestaurationScreen> {
     Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
+  String _cleReportTrousseau(PileE2ee pile) =>
+      'trousseau_propose_${pile.compteId}';
+
+  Future<bool> _trousseauAProposer(PileE2ee pile) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final report = prefs.getInt(_cleReportTrousseau(pile)) ?? 0;
+      final ecoule = DateTime.now().millisecondsSinceEpoch - report;
+      if (report > 0 && ecoule < _reportTrousseau.inMilliseconds) return false;
+      if (!await pile.trousseau.disponible()) return false;
+      final coffre = await pile.sauvegarde.lireCoffre();
+      if (coffre.serrures.isEmpty) return false;
+      final appareil = '${await pile.coffre.deviceId()}';
+      return !coffre.serrures
+          .any((s) => s.type == 'trousseau' && s.appareil == appareil);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _activerTrousseau() async {
+    final pile = _pileTrousseau;
+    if (pile == null || _poseEnCours) return;
+    setState(() {
+      _poseEnCours = true;
+      _echecTrousseau = false;
+    });
+    try {
+      final secret =
+          await pile.trousseau.secret(raison: tr(context, 'trs_titre'));
+      if (!mounted) return;
+      // ⚠️ ANNULER N'EST PAS UNE PANNE : on reste sur la proposition.
+      if (secret == null) {
+        setState(() => _poseEnCours = false);
+        return;
+      }
+      final appareil = '${await pile.coffre.deviceId()}';
+      final ok = await pile.sauvegarde.poserTrousseau(secret, appareil);
+      if (!mounted) return;
+      if (ok) {
+        _entrer();
+        return;
+      }
+      setState(() {
+        _poseEnCours = false;
+        _echecTrousseau = true;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _poseEnCours = false;
+          _echecTrousseau = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _trousseauPlusTard() async {
+    final pile = _pileTrousseau;
+    if (pile != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(
+            _cleReportTrousseau(pile), DateTime.now().millisecondsSinceEpoch);
+      } catch (_) {}
+    }
+    _entrer();
+  }
+
+  Widget _propositionTrousseau(ThemeData theme) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Icon(Icons.fingerprint, size: 56, color: theme.colorScheme.primary),
+        const SizedBox(height: 20),
+        Text(
+          tr(context, 'trs_titre'),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleLarge
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          tr(context, 'trs_texte'),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium,
+        ),
+        if (_echecTrousseau) ...[
+          const SizedBox(height: 12),
+          Text(
+            tr(context, 'trs_echec'),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.error),
+          ),
+        ],
+        const SizedBox(height: 24),
+        FilledButton(
+          onPressed: _poseEnCours ? null : _activerTrousseau,
+          child: _poseEnCours
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : Text(tr(context, 'trs_activer')),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: _poseEnCours ? null : _trousseauPlusTard,
+          child: Text(tr(context, 'arch_plus_tard')),
+        ),
+      ],
+    );
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -383,7 +521,9 @@ class _RestaurationScreenState extends State<RestaurationScreen> {
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-            child: Column(
+            child: _pileTrousseau != null
+                ? _propositionTrousseau(theme)
+                : Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
