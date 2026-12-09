@@ -102,6 +102,7 @@ import '../status/statuts_en_direct.dart';
 // un — voir `apercuMessage`.
 import '../../models/message_payload.dart';
 import '../../widgets/marge_barre_nav.dart';
+import '../demarrage/demarrage_application.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -248,6 +249,8 @@ class _HomeScreenState extends State<HomeScreen> {
       try {
       context.read<RealtimeClient>().connect();
       unawaited(_proposerOuvertureSauvegarde());
+      // Mise à jour et fenêtres de la console (09/12/2026).
+      unawaited(DemarrageApplication.verifier(context, context.read<AuthedApi>()));
       // Les écrans du menu, mis en réserve en arrière-plan : chaque onglet
       // s'ouvrira aussitôt avec sa copie (voir `PrechargementEcrans`).
       PrechargementEcrans.lancer(context);

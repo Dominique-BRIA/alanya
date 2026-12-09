@@ -1,0 +1,198 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/authed_api.dart';
+import '../../l10n/app_localizations.dart';
+
+/// CE QUE LA CONSOLE DEMANDE AU DÉMARRAGE (09/12/2026).
+///
+/// Une fois par lancement, depuis l'accueil : `GET /api/app/demarrage` rend
+/// l'état de mise à jour de CETTE version et les fenêtres qui la visent
+/// (serveur : `version-client.ts`, `fenetres-app.ts`).
+///  - **obligatoire** : un écran plein, sans retour, « Mettre à jour » ;
+///  - **conseillée** : une proposition, une seule fois par nouvelle version ;
+///  - **fenêtres** : l'une après l'autre ; fermée, une fenêtre est notée vue.
+///
+/// Un échec réseau ne montre rien : on réessaiera au prochain lancement.
+class DemarrageApplication {
+  DemarrageApplication._();
+
+  static bool _fait = false;
+  static const _cleConseilleeVue = 'maj_conseillee_vue';
+
+  static Future<void> verifier(BuildContext context, AuthedApi api) async {
+    if (_fait) return;
+    _fait = true;
+    // L'accueil a d'autres choses à ouvrir d'abord (sauvegarde, liens).
+    await Future<void>.delayed(const Duration(seconds: 3));
+    Map<String, dynamic> d;
+    try {
+      d = await api.get('/api/app/demarrage');
+    } catch (_) {
+      _fait = false;
+      return;
+    }
+    if (!context.mounted) return;
+    final maj = (d['miseAJour'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final etat = maj['etat'] as String? ?? 'a_jour';
+
+    if (etat == 'obligatoire') {
+      await Navigator.of(context).push(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => MiseAJourObligatoireScreen(miseAJour: maj),
+      ));
+      return;
+    }
+
+    if (etat == 'conseillee') {
+      await _proposerMiseAJour(context, maj);
+      if (!context.mounted) return;
+    }
+
+    final fenetres = ((d['fenetres'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((f) => f.cast<String, dynamic>())
+        .toList();
+    for (final f in fenetres) {
+      if (!context.mounted) return;
+      await _montrerFenetre(context, api, f, maj);
+    }
+  }
+
+  static Future<void> _proposerMiseAJour(BuildContext context, Map<String, dynamic> maj) async {
+    final dernier = maj['dernierBuild'];
+    if (dernier is! int) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getInt(_cleConseilleeVue) == dernier) return;
+    if (!context.mounted) return;
+    await prefs.setInt(_cleConseilleeVue, dernier);
+    if (!context.mounted) return;
+    final ouvrir = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.system_update_outlined),
+        title: Text(tr(ctx, 'maj_conseillee_titre')),
+        content: Text(tr(ctx, 'maj_conseillee_texte')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr(ctx, 'maj_plus_tard'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr(ctx, 'app_fenetre_mettre_a_jour'))),
+        ],
+      ),
+    );
+    if (ouvrir == true) await ouvrirMiseAJour(maj);
+  }
+
+  static Future<void> _montrerFenetre(
+    BuildContext context,
+    AuthedApi api,
+    Map<String, dynamic> f,
+    Map<String, dynamic> maj,
+  ) async {
+    final bouton = (f['bouton'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final action = bouton['action'] as String? ?? 'fermer';
+    final libelle = (bouton['libelle'] as String?)?.trim();
+    final lien = bouton['lien'] as String?;
+    final principal = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(f['titre'] as String? ?? ''),
+        content: SingleChildScrollView(child: Text(f['texte'] as String? ?? '')),
+        actions: [
+          if (action != 'fermer')
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr(ctx, 'app_fenetre_fermer'))),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(libelle?.isNotEmpty == true
+                ? libelle!
+                : tr(ctx, action == 'lien'
+                    ? 'app_fenetre_ouvrir'
+                    : action == 'mise_a_jour'
+                        ? 'app_fenetre_mettre_a_jour'
+                        : 'app_fenetre_ok')),
+          ),
+        ],
+      ),
+    );
+    unawaited(api.post('/api/app/fenetres/${f['id']}/vue', const {}).then((_) {}, onError: (_) {}));
+    if (principal != true) return;
+    if (action == 'lien' && lien != null) await _ouvrir(lien);
+    if (action == 'mise_a_jour') await ouvrirMiseAJour(maj);
+  }
+
+  /// Le Play Store quand la console en a le lien, sinon la page de téléchargement.
+  static Future<void> ouvrirMiseAJour(Map<String, dynamic> maj) async {
+    final cible = (maj['lienPlayStore'] as String?) ?? (maj['lienTelechargement'] as String?);
+    if (cible != null) await _ouvrir(cible);
+  }
+
+  static Future<void> _ouvrir(String adresse) async {
+    final uri = Uri.tryParse(adresse);
+    if (uri == null || uri.scheme != 'https') return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+}
+
+/// L'écran plein de la mise à jour obligatoire : on ne le quitte pas.
+class MiseAJourObligatoireScreen extends StatelessWidget {
+  const MiseAJourObligatoireScreen({super.key, required this.miseAJour});
+
+  final Map<String, dynamic> miseAJour;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = (miseAJour['message'] as String?)?.trim();
+    final playStore = miseAJour['lienPlayStore'] as String?;
+    final telechargement = miseAJour['lienTelechargement'] as String?;
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Icon(Icons.system_update_outlined, size: 64, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(height: 24),
+                Text(
+                  tr(context, 'maj_obligatoire_titre'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  message?.isNotEmpty == true ? message! : tr(context, 'maj_obligatoire_texte'),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 32),
+                if (playStore != null)
+                  FilledButton.icon(
+                    onPressed: () => DemarrageApplication._ouvrir(playStore),
+                    icon: const Icon(Icons.shop_outlined),
+                    label: Text(tr(context, 'maj_play_store')),
+                  ),
+                if (playStore != null && telechargement != null) const SizedBox(height: 12),
+                if (telechargement != null && playStore == null)
+                  FilledButton.icon(
+                    onPressed: () => DemarrageApplication._ouvrir(telechargement),
+                    icon: const Icon(Icons.download_outlined),
+                    label: Text(tr(context, 'maj_telecharger')),
+                  ),
+                if (telechargement != null && playStore != null)
+                  OutlinedButton.icon(
+                    onPressed: () => DemarrageApplication._ouvrir(telechargement),
+                    icon: const Icon(Icons.download_outlined),
+                    label: Text(tr(context, 'maj_telecharger')),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

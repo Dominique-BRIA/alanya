@@ -207,7 +207,13 @@ jobs:
           set -uo pipefail
 
           tenter() {
-            flutter build apk --release --dart-define=MAPTILER_KEY="$MAPTILER_KEY" 2>&1 \
+            # Le numéro de construction (09/12/2026) : celui de cette exécution
+            # de la CI, qui ne fait que croître. Il devient le versionCode
+            # Android (une mise à jour doit le dépasser) et la version que
+            # l'application envoie au serveur (`lib/core/version_app.dart`).
+            flutter build apk --release --dart-define=MAPTILER_KEY="$MAPTILER_KEY" \
+              --build-number="$GITHUB_RUN_NUMBER" --build-name="1.0.$GITHUB_RUN_NUMBER" \
+              --dart-define=APP_BUILD="$GITHUB_RUN_NUMBER" --dart-define=APP_VERSION="1.0.$GITHUB_RUN_NUMBER" 2>&1 \
               | tee journal-build.txt
             return "${PIPESTATUS[0]}"
           }
@@ -254,11 +260,16 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.cache-gradle.outputs.cache-primary-key }}
 
+      # Le fichier porte son numéro de construction : la console le lit dans
+      # le nom au dépôt (page « Application »), et deux APK ne se confondent pas.
+      - name: Nomme l'APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/alanya-$GITHUB_RUN_NUMBER.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: alanya-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/alanya-${{ github.run_number }}.apk
           retention-days: 7
 
       # 🔴 LE FORMAT DU PLAY STORE (18/11/2026) : la Play Console n'accepte que
@@ -266,7 +277,10 @@ jobs:
       # version que l'APK ci-dessus ; Gradle réutilise ce qu'il vient de
       # compiler, l'étape est donc bien plus courte que la première.
       - name: Build AAB (Play Store)
-        run: flutter build appbundle --release --dart-define=MAPTILER_KEY="$MAPTILER_KEY"
+        run: |
+          flutter build appbundle --release --dart-define=MAPTILER_KEY="$MAPTILER_KEY" \
+            --build-number="$GITHUB_RUN_NUMBER" --build-name="1.0.$GITHUB_RUN_NUMBER" \
+            --dart-define=APP_BUILD="$GITHUB_RUN_NUMBER" --dart-define=APP_VERSION="1.0.$GITHUB_RUN_NUMBER"
         env:
           MAPTILER_KEY: ${{ secrets.MAPTILER_KEY }}
 

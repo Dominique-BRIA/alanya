@@ -8,6 +8,7 @@ import 'cache_ecrans.dart';
 import 'locale_controller.dart';
 import 'maintenance.dart';
 import 'server_config.dart';
+import 'version_app.dart';
 
 /// Exception levée quand l'API renvoie une erreur (status >= 400).
 class ApiException implements Exception {
@@ -297,6 +298,8 @@ class ApiClient {
         "Content-Type": "application/json",
         "Accept-Language": LocaleController.codeCourant,
         "X-Alanya-Capacites": "sfu",
+        // La version de cette application (09/12/2026, `version_app.dart`).
+        "X-Alanya-Version": VersionApp.entete,
         if (bearer != null) "Authorization": "Bearer $bearer",
       };
 

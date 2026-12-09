@@ -9,6 +9,7 @@ import 'debug_overlay.dart';
 import 'device_registry.dart';
 import 'server_config.dart';
 import 'token_storage.dart';
+import 'version_app.dart';
 
 /// Client WebSocket temps réel : connexion authentifiée, reconnexion auto,
 /// flux d'événements diffusé et envoi de messages / accusés / « typing ».
@@ -52,8 +53,11 @@ class RealtimeClient extends ChangeNotifier {
       // `capacites=sfu` (07/11/2026) : cette version sait rejoindre un appel de
       // groupe ou une réunion en SFU. Le serveur ne fait passer un groupe en
       // SFU que si tous ses membres l'ont déclaré.
+      // Et sa version (09/12/2026, `version_app.dart`) : le serveur note
+      // celle de chaque appareil, pour la console.
+      final version = await VersionApp.parametresTempsReel();
       final channel = WebSocketChannel.connect(
-          Uri.parse("$_wsUrl?token=$token&capacites=sfu"));
+          Uri.parse("$_wsUrl?token=$token&capacites=sfu&$version"));
       await channel.ready; // lève une exception si la connexion échoue
       _channel = channel;
       _connecting = false;
