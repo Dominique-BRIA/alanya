@@ -202,9 +202,10 @@ class AlanyaSurfaces extends ThemeExtension<AlanyaSurfaces> {
   final Color bulleEnvoyee;
   final Color texteBulleEnvoyee;
 
-  /// Le motif de fond s'affiche-t-il ? Faux en Noir : un motif rallume des
-  /// pixels sur toute la surface et annule le gain OLED, qui est la raison
-  /// d'être du thème.
+  /// Le motif de fond s'affiche-t-il ? Vrai partout depuis le 10/12/2026 :
+  /// Noir et Blanc ont repris le motif du site (`motif_noir.png` sous un voile
+  /// noir à 78 %, `motif_blanc.png` sous un voile blanc à 90 %), à la demande
+  /// du user. Gardé pour une future variante sans motif.
   final bool avecMotif;
 
   /// Laquelle des quatre variantes est active.
@@ -245,13 +246,13 @@ class AlanyaSurfaces extends ThemeExtension<AlanyaSurfaces> {
     texteBulleRecue: AlanyaColors.ink,
     bulleEnvoyee: AlanyaColors.tealSombre,
     texteBulleEnvoyee: Colors.white,
-    avecMotif: false,
+    avecMotif: true,
     variante: VarianteTheme.noir,
   );
 
   /// Valeurs du thème Blanc : base blanche nette, accent teal, bulle reçue en
-  /// gris clair et envoyée dans une teinte du teal. Pas de motif — la
-  /// référence visuelle est une surface blanche unie.
+  /// gris clair et envoyée dans une teinte du teal. Le motif du site, en
+  /// sarcelle, sous un voile blanc (10/12/2026).
   static const blanc = AlanyaSurfaces(
     fond: Colors.white,
     surface: Colors.white,
@@ -264,7 +265,7 @@ class AlanyaSurfaces extends ThemeExtension<AlanyaSurfaces> {
     // porter la même couleur.
     bulleEnvoyee: AlanyaColors.teal,
     texteBulleEnvoyee: Colors.white,
-    avecMotif: false,
+    avecMotif: true,
     variante: VarianteTheme.blanc,
   );
 

@@ -26,20 +26,40 @@ class MotifBackground extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final surfaces = surfacesOf(context);
 
-    // Thèmes SANS motif — Noir et Blanc. Le test porte sur `avecMotif`, pas
-    // sur la luminosité ni sur le nom du thème : chaque variante décide dans
-    // sa propre extension, et une future en décidera de même.
+    // Une variante SANS motif (aucune aujourd'hui : Noir et Blanc ont repris
+    // celui du site le 10/12/2026). Le test porte sur `avecMotif`, pas sur la
+    // luminosité ni sur le nom du thème : chaque variante décide dans sa
+    // propre extension.
     //
-    // En Noir, un motif rallumerait des pixels sur toute la surface et
-    // annulerait l'économie OLED. En Blanc, la référence visuelle est une
-    // surface blanche unie.
-    //
-    // `plainInDark` reste traité à part : il concerne Nuit, où le motif existe
-    // mais doit s'effacer derrière les listes et les réglages.
+    // `plainInDark` : en sombre (Nuit, Noir), le motif s'efface derrière les
+    // listes et les réglages.
     if (!surfaces.avecMotif || (dark && plainInDark)) {
       return Stack(
         children: [
           Positioned.fill(child: ColoredBox(color: surfaces.fond)),
+          child,
+        ],
+      );
+    }
+
+    // Noir et Blanc : les images et les voiles du site (`motif-noir.png` sous
+    // un voile noir à 78 %, `motif-blanc.png` sous un voile blanc à 90 %).
+    if (surfaces.variante == VarianteTheme.noir || surfaces.variante == VarianteTheme.blanc) {
+      final noir = surfaces.variante == VarianteTheme.noir;
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: Image.asset(
+              noir ? "assets/images/motif_noir.png" : "assets/images/motif_blanc.png",
+              repeat: ImageRepeat.repeat,
+              errorBuilder: (_, __, ___) => ColoredBox(color: surfaces.fond),
+            ),
+          ),
+          Positioned.fill(
+            child: ColoredBox(
+              color: noir ? Colors.black.withValues(alpha: 0.78) : Colors.white.withValues(alpha: 0.9),
+            ),
+          ),
           child,
         ],
       );
