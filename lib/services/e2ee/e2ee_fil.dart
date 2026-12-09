@@ -770,7 +770,13 @@ class E2eeFil {
   Future<EtatChiffrement> etatComplet(String convId) async {
     final r = await _api('GET', '/api/conversations/$convId/e2ee', null);
     noteEtat(convId, r['e2eeActif'] == true);
-    if (r['groupe'] == true) groupe.noteFormat(convId, r['format2'] == true);
+    // ⚠️ SEULEMENT POUR UN GROUPE DÉJÀ CHIFFRÉ : en clair, le serveur rend
+    // toujours `format2: false`. Retenu, ce « non » survivrait cinq minutes au
+    // chiffrement automatique qui suit, et les premiers messages partiraient à
+    // l'ancien format (recette du 10/12/2026).
+    if (r['groupe'] == true && r['e2eeActif'] == true) {
+      groupe.noteFormat(convId, r['format2'] == true);
+    }
     return EtatChiffrement(
       actif: estChiffree(convId),
       // ⚠️ ABSENT D'UN SERVEUR PLUS ANCIEN : on chiffre, parce que le défaut
