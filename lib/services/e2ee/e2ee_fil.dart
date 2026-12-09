@@ -770,6 +770,7 @@ class E2eeFil {
   Future<EtatChiffrement> etatComplet(String convId) async {
     final r = await _api('GET', '/api/conversations/$convId/e2ee', null);
     noteEtat(convId, r['e2eeActif'] == true);
+    if (r['groupe'] == true) groupe.noteFormat(convId, r['format2'] == true);
     return EtatChiffrement(
       actif: estChiffree(convId),
       // ⚠️ ABSENT D'UN SERVEUR PLUS ANCIEN : on chiffre, parce que le défaut
@@ -819,14 +820,14 @@ class EtatChiffrement {
 
   /// Faut-il activer maintenant, sans rien demander à personne ?
   ///
-  /// 🔁 PLUS DE GROUPE (11/11/2026, lot 1 du chiffrement des groupes v2). Un
-  /// groupe basculait en chiffré dès qu'un administrateur l'ouvrait, pour tout
-  /// le monde et sans retour : les membres dont l'appareil n'avait pas suivi
-  /// perdaient l'accès. L'activation automatique des groupes reviendra au
-  /// lot 5, quand tous les membres auront une clé de COMPTE. Les groupes déjà
-  /// chiffrés le restent ; le tête-à-tête ne change pas.
+  /// 🔁 LES GROUPES AUSSI (décision du user, 10/12/2026 : « le chiffrement
+  /// est une promesse qu'on a faite »). Le lot 1 du 11/11 les avait retirés ;
+  /// ils reviennent, aux mêmes conditions que sur le site : c'est le SERVEUR
+  /// qui dit `activable` (chaque membre a des clés) et `jePeuxActiver`
+  /// (administrateur). Un simple membre n'active rien ; un groupe dont un
+  /// membre n'a pas de clés reste en clair et réessaie à l'ouverture suivante.
   bool get aActiverSilencieusement =>
-      !actif && chiffrementActif && activable && !groupe;
+      !actif && chiffrementActif && activable && (!groupe || jePeuxActiver);
 }
 
 /// Le chiffrement n'a pas pu se faire — et on ne retombe pas en clair.

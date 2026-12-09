@@ -111,12 +111,33 @@ class GroupeChiffre {
   /// emballages, sans qu'aucun autre appareil soit en ligne.
   final ComptesE2ee comptes;
 
-  /// ÉCRIRE AU FORMAT 2 (sans signature par appareil) — faux tant que des
-  /// membres peuvent encore avoir une application qui ne lit que le format 1.
-  /// Le lot 5 le passe à vrai, avec l'activation réservée aux groupes dont
-  /// tous les membres ont une clé de compte. LIRE les deux formats est actif
-  /// dès maintenant.
-  static const ecrireFormat2 = false;
+  /// ÉCRIRE AU FORMAT 2 (sans signature par appareil) ? — étape 3, 10/12/2026.
+  ///
+  /// Ce n'est plus un interrupteur fixe : le SERVEUR le dit, groupe par
+  /// groupe (`format2` dans `GET …/e2ee`), quand tous les membres ont une clé
+  /// de compte et une application qui lit le format 2. La réponse est retenue
+  /// [_dureeFormat] : un membre arrivé avec une vieille application fait
+  /// repasser le groupe au format 1 au plus tard après ce délai. Sans réponse,
+  /// la dernière connue, sinon le format 1 — lisible par tous. LIRE les deux
+  /// formats est actif depuis le lot 3. Jumeau de `ecrireFormat2` (web).
+  static const _dureeFormat = Duration(minutes: 5);
+  final _formats = <String, ({bool v2, DateTime le})>{};
+
+  /// Alimenté par `E2eeFil.etatComplet` et par [ecrireFormat2].
+  void noteFormat(String convId, bool v2) => _formats[convId] = (v2: v2, le: DateTime.now());
+
+  Future<bool> ecrireFormat2(String convId) async {
+    final connu = _formats[convId];
+    if (connu != null && DateTime.now().difference(connu.le) < _dureeFormat) return connu.v2;
+    try {
+      final r = await _api('GET', '/api/conversations/$convId/e2ee', null);
+      final v2 = r['format2'] == true;
+      noteFormat(convId, v2);
+      return v2;
+    } catch (_) {
+      return connu?.v2 ?? false;
+    }
+  }
 
   final E2eeService _service;
   final Future<Map<String, dynamic>> Function(
@@ -529,7 +550,7 @@ class GroupeChiffre {
     final charge = ecrireCharge(id, texte, media, replyToId, genre);
     final contexte = g.ContexteGroupe(
         convId: convId, messageId: id, version: courante.n, expediteurId: moi, deviceId: appareil);
-    final corps = ecrireFormat2
+    final corps = await ecrireFormat2(convId)
         ? g.chiffrerMessageGroupeV2(charge, courante.cle, contexte)
         : g.chiffrerMessageGroupe(charge, courante.cle, contexte, (await _maPaire()).priv);
     return (id: id, groupe: {'version': courante.n, 'appareil': appareil, 'corps': corps});
@@ -555,7 +576,7 @@ class GroupeChiffre {
         version: courante.n,
         expediteurId: moi,
         deviceId: appareil);
-    final corps = ecrireFormat2
+    final corps = await ecrireFormat2(convId)
         ? g.chiffrerMessageGroupeV2(charge, courante.cle, contexte)
         : g.chiffrerMessageGroupe(charge, courante.cle, contexte, (await _maPaire()).priv);
     try {
