@@ -36,7 +36,9 @@ class AudioBubble extends StatelessWidget {
     // Nuit : dans une bulle reçue, l'onde et le bouton de lecture passent en
     // terre cuite claire (le seul accent chaud de la bulle). Le mode clair est
     // inchangé.
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Réglé sur la BULLE REÇUE, pas sur le thème : en Noir elle est blanche
+    // (10/12/2026). Le côté envoyé (`isMe`) ne dépend pas de ce choix.
+    final dark = !bulleRecueClaire(context);
     final onSub =
         isMe ? Colors.white70 : (dark ? AlanyaColors.craie2 : Colors.black45);
     final accent = isMe

@@ -349,6 +349,16 @@ AlanyaSurfaces surfacesOf(BuildContext context) {
 bool estNoir(BuildContext context) =>
     surfacesOf(context).variante == VarianteTheme.noir;
 
+/// La bulle REÇUE est-elle claire ? Vrai en Clair et en Blanc… et en Noir,
+/// où elle est blanche (10/12/2026, « noir sur noir » signalé par le user).
+///
+/// Ce qui est posé DANS une bulle reçue (texte secondaire, citation, carte de
+/// contact…) doit se régler sur la bulle et non sur le thème : en Noir le thème
+/// est sombre mais la bulle est blanche. Tiré de la couleur réelle de la bulle,
+/// donc juste pour toute variante présente ou future.
+bool bulleRecueClaire(BuildContext context) =>
+    surfacesOf(context).bulleRecue.computeLuminance() > 0.5;
+
 /// Vrai si le thème courant est « Blanc ».
 bool estBlanc(BuildContext context) =>
     surfacesOf(context).variante == VarianteTheme.blanc;

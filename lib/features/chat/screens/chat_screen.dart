@@ -466,9 +466,15 @@ class _ChatScreenState extends State<ChatScreen>
   /// Fond du bloc de citation dans une bulle reçue. En Nuit, le modèle demande
   /// un creux plus sombre que la bulle ; en clair on garde le sable et son
   /// opacité d'origine, qui diffère selon l'emplacement d'où l'appel vient.
-  Color _quoteBgRecv(double lightAlpha) => _dark
-      ? surfacesOf(context).fond.withValues(alpha: 0.35)
-      : AlanyaColors.sand.withOpacity(lightAlpha);
+  // Le fond d'une citation dans une bulle REÇUE. En Noir, la bulle est
+  // blanche et la citation y fait un bloc SOMBRE, à texte BLANC (10/12/2026,
+  // demande du user : « le texte doit être du blanc ») — voir [_citationTexte].
+  // Avant : un voile noir à 35 % sous du texte foncé, peu lisible.
+  Color _quoteBgRecv(double lightAlpha) => estNoir(context)
+      ? AlanyaColors.noir3
+      : _dark
+          ? surfacesOf(context).fond.withValues(alpha: 0.35)
+          : AlanyaColors.sand.withOpacity(lightAlpha);
 
   /// Bandeau d'enregistrement vocal en cours.
   Color get _recordBg => _dark
@@ -4081,7 +4087,9 @@ class _ChatScreenState extends State<ChatScreen>
   /// occupe toute la ligne disponible.
   Widget _citationTexte(String auteur, String apercu, bool mine,
       {double largeurMax = 220}) {
-    final onColor = _bubbleTextColor(mine);
+    // En Noir, la citation reçue est un bloc sombre ([_quoteBgRecv]) : texte
+    // blanc, et non la couleur foncée de la bulle blanche.
+    final onColor = (!mine && estNoir(context)) ? Colors.white : _bubbleTextColor(mine);
     final barColor = mine ? Colors.white70 : _accentSoft;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),

@@ -69,7 +69,9 @@ class ContactBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surfaces = surfacesOf(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Réglé sur la BULLE REÇUE, pas sur le thème : en Noir elle est blanche
+    // (10/12/2026). Le côté envoyé (`isMe`) ne dépend pas de ce choix.
+    final dark = !bulleRecueClaire(context);
     final onText = isMe ? surfaces.texteBulleEnvoyee : surfaces.texteBulleRecue;
     final onSub =
         isMe ? Colors.white70 : (dark ? AlanyaColors.craie2 : Colors.black54);
