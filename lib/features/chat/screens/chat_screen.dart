@@ -759,6 +759,12 @@ class _ChatScreenState extends State<ChatScreen>
   bool get _annonceSansMoi =>
       widget.isGroup && (_reglagesGroupe?.adminsSeulsEcrivent ?? false) && !_jeSuisAdmin;
 
+  /// JE NE FAIS PLUS PARTIE DE CE GROUPE (recette du 10/12/2026). Retiré ou
+  /// parti : les messages déjà lus restent, mais la zone de saisie laisse la
+  /// place à une phrase qui le dit. Appris par le serveur (`PLUS_MEMBRE`) au
+  /// chargement du fil, ou en direct par `groupe_retire`. Jumeau du site.
+  ({bool exclu, String? par})? _depart;
+
   /// Le libellé de la mention collective.
   ///
   /// 🔴 CE N'EST PAS UN COMPTE : c'est un raccourci qui se DÉPLIE en une
@@ -1369,6 +1375,11 @@ class _ChatScreenState extends State<ChatScreen>
         return;
       }
       unawaited(_releverChiffres());
+    } else if (type == "groupe_retire") {
+      // Retiré de CE groupe à l'instant : on recharge le fil, le serveur
+      // répond `PLUS_MEMBRE` et dit qui m'a retiré.
+      if (e["convId"] != widget.convId) return;
+      unawaited(_load());
     } else if (type == "e2ee_trousseau") {
       /*
        * La clé de CE groupe vient d'arriver (lot 7) : on la relève, et les
@@ -1953,6 +1964,18 @@ class _ChatScreenState extends State<ChatScreen>
       // version du serveur arrivait : on ne perd pas sa lecture.
       if (_estEnBasReel) _scrollToBottom(immediat: true);
       _traduitAutomatiquement();
+    } on ApiException catch (e) {
+      // Plus membre : les messages du cache restent affichés (comme sur
+      // WhatsApp), la zone de saisie laisse la place à une phrase.
+      if (mounted) {
+        setState(() {
+          if (e.code == 'PLUS_MEMBRE') {
+            final par = e.detail?['par'];
+            _depart = (exclu: e.detail?['exclu'] == true, par: par is String && par.isNotEmpty ? par : null);
+          }
+          _loading = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     } finally {
@@ -7167,7 +7190,9 @@ class _ChatScreenState extends State<ChatScreen>
               name: _nomActif(_peerRecording ? _enregistrent : _ecrivent)),
           // Juste au-dessus du champ : la liste sort du `@` qu'on vient de
           // taper, et doit rester sous les yeux, au-dessus du clavier.
-          if (_officiel)
+          if (_depart != null)
+            _bandeauDepart(_depart!)
+          else if (_officiel)
             _bandeauOfficiel()
           else if (_annonceSansMoi)
             _bandeauAnnonce()
@@ -8898,6 +8923,30 @@ class _ChatScreenState extends State<ChatScreen>
   // ══════════════════════════════════════════════
   /// À la place de la saisie, dans un fil avec le compte officiel : on dit
   /// pourquoi on ne peut pas écrire, comme les comptes d'entreprise de WhatsApp.
+  /// PLUS MEMBRE (10/12/2026) : à la place du champ, ce qui l'explique.
+  Widget _bandeauDepart(({bool exclu, String? par}) depart) {
+    final texte = !depart.exclu
+        ? tr(context, 'grp_quitte')
+        : depart.par != null
+            ? tr(context, 'grp_retire_par').replaceAll('{name}', depart.par!)
+            : tr(context, 'grp_retire');
+    return SafeArea(
+      top: false,
+      child: Container(
+        width: double.infinity,
+        color: _composerBg,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(Icons.group_off_outlined, size: 18, color: _muted),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(texte, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: _muted)),
+          ),
+        ]),
+      ),
+    );
+  }
+
   /// MODE ANNONCE (01/11/2026) : à la place du champ, ce qui l'explique.
   Widget _bandeauAnnonce() {
     return SafeArea(
