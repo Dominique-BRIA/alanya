@@ -200,6 +200,18 @@ class PileE2ee {
         ]);
       });
 
+  /// Les groupes prêts, encore en clair, se chiffrent sans attendre qu'on les
+  /// ouvre (décision du user, 10/12/2026) — quelques-uns par démarrage. Ceux
+  /// qui le sont désormais sont notés chiffrés : sans quoi un envoi partirait
+  /// en clair, et le serveur le refuserait.
+  Future<void> _chiffrerGroupesPrets() async {
+    try {
+      for (final convId in await fil.groupe.chiffrerGroupesPrets()) {
+        fil.noteEtat(convId, true);
+      }
+    } catch (_) {}
+  }
+
   Future<void> demarrer() async {
     /*
      * ⚠️ REMIS À ZÉRO ICI, ET NON À LA FIN : la branche « première
@@ -260,6 +272,7 @@ class PileE2ee {
         // Les clés de mes groupes chiffrés, par mes copies (lot 6) : c'est
         // le cas du téléphone neuf, celui où elles servent le plus.
         unawaited(fil.groupe.restaurerTous());
+        unawaited(_chiffrerGroupesPrets());
         // Piste B : ce que mes anciens appareils n'ont jamais relevé.
         unawaited(demanderRenvois());
         unawaited(servirRenvois());
@@ -296,6 +309,7 @@ class PileE2ee {
        */
       await sauvegarde.reprendreAuDemarrage(coffre);
       unawaited(fil.groupe.restaurerTous());
+      unawaited(_chiffrerGroupesPrets());
       // Piste B : demander ce qui manque ici, servir ce que d'autres attendent.
       unawaited(demanderRenvois());
       unawaited(servirRenvois());

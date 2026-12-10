@@ -840,6 +840,35 @@ class GroupeChiffre {
     return (deja: false, bilan: bilan);
   }
 
+  /// CHIFFRE AU DÉMARRAGE les groupes prêts (décision du user, 10/12/2026).
+  ///
+  /// Le serveur rend les groupes dont je suis membre, encore en clair, et
+  /// chiffrables tout de suite (`GET /api/e2ee/groupes-a-chiffrer`). On les
+  /// chiffre UN PAR UN, en arrière-plan, au plus [max] par démarrage :
+  /// chiffrer un grand groupe coûte, et l'ouverture ne doit pas ralentir. Le
+  /// reste se fera aux démarrages suivants — ou à l'ouverture du groupe, qui
+  /// reste le filet. Rend les groupes traités (déjà chiffrés compris), pour
+  /// que la pile les note chiffrés. Ne lève jamais. Jumeau du site.
+  Future<List<String>> chiffrerGroupesPrets({int max = 5}) async {
+    final traites = <String>[];
+    List<String> groupes;
+    try {
+      final r = await _api('GET', '/api/e2ee/groupes-a-chiffrer', null);
+      groupes = ((r['groupes'] as List?) ?? const []).whereType<String>().toList();
+    } catch (_) {
+      return traites;
+    }
+    for (final convId in groupes.take(max)) {
+      try {
+        await activer(convId);
+        traites.add(convId);
+      } catch (_) {
+        // Pas cette fois : on réessaiera au prochain démarrage.
+      }
+    }
+    return traites;
+  }
+
   /// Le nouveau membre reçoit TOUT le trousseau : il lira l'historique
   /// (décision du user).
   Future<BilanDistribution> partagerAvecNouveaux(String convId, Iterable<String> userIds) async {
