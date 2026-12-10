@@ -102,6 +102,8 @@ class _FenetreCodeState extends State<_FenetreCode> {
   bool _note = false;
   bool _occupe = false;
   String? _erreur;
+  // L'œil du champ : voir le mot de passe tapé avant de valider (10/12/2026).
+  bool _masque = true;
 
   @override
   void dispose() {
@@ -159,13 +161,17 @@ class _FenetreCodeState extends State<_FenetreCode> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: _mdp,
-                    obscureText: true,
+                    obscureText: _masque,
                     autofocus: true,
                     keyboardType: TextInputType.visiblePassword,
                     onSubmitted: (_) => _creer(),
                     decoration: InputDecoration(
                       labelText: tr(context, 'password'),
                       errorText: _erreur,
+                      suffixIcon: IconButton(
+                        icon: Icon(_masque ? Icons.visibility_off : Icons.visibility),
+                        onPressed: () => setState(() => _masque = !_masque),
+                      ),
                     ),
                   ),
                 ]
