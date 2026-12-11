@@ -48,6 +48,20 @@ class MediaRepository {
   MediaRepository(this._api);
   final AuthedApi _api;
 
+  /// TRANSFERT PAR RÉFÉRENCE (11/12/2026) : une nouvelle entrée, à mon nom,
+  /// qui désigne LE MÊME fichier chiffré déjà stocké — aucun octet renvoyé.
+  /// `null` si le serveur refuse (vue unique, accès, ancien serveur…) :
+  /// l'appelant reprend alors le chemin habituel. Jumeau du web.
+  Future<String?> reprendre(String id) async {
+    try {
+      final r = await _api.post('/api/media/$id/reprise', const {});
+      final nouveau = r['id'];
+      return nouveau is String ? nouveau : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<UploadedMedia> upload(
     Uint8List bytes,
     String filename,

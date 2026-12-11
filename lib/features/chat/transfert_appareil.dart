@@ -25,6 +25,7 @@ import '../../core/message_cache.dart';
 import '../../models/conversation.dart';
 import '../../models/message.dart';
 import '../../services/e2ee/e2ee_fournisseur.dart';
+import '../../services/e2ee/e2ee_media.dart' show DescripteurMedia;
 import '../../services/e2ee/e2ee_media_envoi.dart';
 import '../../widgets/media/media_picker_sheet.dart';
 import '../media/media_repository.dart';
@@ -122,6 +123,45 @@ Future<void> transfererDepuisLAppareil({
       await chat.sendStructured(cible.id, m.type, texte);
     }
     return;
+  }
+
+  // ── Un média chiffré vers un fil chiffré : PAR RÉFÉRENCE (11/12/2026) ──
+  //
+  // Décision du user : le serveur crée une nouvelle entrée qui désigne LE
+  // MÊME fichier chiffré, et le message part avec la même clé. Aucun octet
+  // renvoyé : une vidéo de 100 Mo transférée à trois discussions coûtait
+  // 300 Mo d'envoi, elle coûte quelques Ko. Le fichier en clair n'est lu que
+  // pour ma copie (cache, sauvegarde). Refus du serveur : chemin habituel.
+  final source = m.mediaChiffre;
+  if (cible.e2eeActif && source != null && !source.sensible) {
+    final reprise = await medias.reprendre(source.id);
+    if (reprise != null) {
+      final d = DescripteurMedia(
+        id: reprise,
+        cle: source.cle,
+        empreinte: source.empreinte,
+        taille: source.taille,
+        mime: source.mime,
+        nom: source.nom,
+        largeur: source.largeur,
+        hauteur: source.hauteur,
+        dureeMs: source.dureeMs,
+        pages: source.pages,
+        apercu: source.apercu,
+      );
+      final f = await fichierDuMedia();
+      final id = await pile!.fil.envoyerMedia(convId: cible.id, pairId: pair, media: d, legende: texte);
+      await EnvoiMediaChiffre.rangerMaCopie(
+        pile: pile,
+        convId: cible.id,
+        moi: moi,
+        id: id,
+        d: d,
+        legende: texte,
+        cheminClair: f.chemin,
+      );
+      return;
+    }
   }
 
   // ── Un média : le fichier en clair, renvoyé ──
