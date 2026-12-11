@@ -244,15 +244,26 @@ void main() async {
          * serait donc JAMAIS construit, et les envois relus du disque
          * n'existeraient pas.
          */
-        Provider<EnvoiMediaStore>(
+        /*
+         * 🐛 UN JETON, ET NON LE MAGASIN LUI-MÊME (11/12/2026). `EnvoiMediaStore`
+         * est un `ChangeNotifier` : le placer dans un `Provider` simple fait
+         * lever, en mode debug, la vérification de `provider` (« Tried to use
+         * Provider with a subtype of Listenable »). L'APK (release) ne la fait
+         * pas, d'où un défaut invisible jusqu'au premier lancement debug — l'app
+         * pour simulateur iPhone, qui s'ouvrait sur un écran rouge. Personne ne
+         * lit ce bloc par le `context` : il ne sert qu'à brancher le singleton.
+         */
+        Provider<EnvoisMediaBranches>(
           lazy: false,
-          create: (ctx) => EnvoiMediaStore.instance
-            ..brancher(
+          create: (ctx) {
+            EnvoiMediaStore.instance.brancher(
               media: ctx.read<MediaRepository>(),
               chat: ctx.read<ChatRepository>(),
               rt: ctx.read<RealtimeClient>(),
               conn: ctx.read<ConnectivityService>(),
-            ),
+            );
+            return const EnvoisMediaBranches();
+          },
         ),
         // Même raison, même `lazy: false` : ce publieur est un singleton que
         // personne ne lit par le `context`, et les statuts relus du disque ne
