@@ -530,7 +530,13 @@ class GroupeChiffre {
       });
       return r['id'] as String;
     } on ApiException catch (e) {
-      if (e.code == 'VERSION_PERIMEE') throw const CleGroupeAbsente();
+      if (e.code == 'VERSION_PERIMEE') {
+        // Périmée parce qu'un membre est parti, ou qu'un arrivant attend sa
+        // clé (11/12/2026) : le rattrapage tire la nouvelle version si
+        // personne ne l'a fait ; la tentative suivante de l'envoi la prendra.
+        unawaited(rattraper(convId, force: true));
+        throw const CleGroupeAbsente();
+      }
       rethrow;
     }
   }
@@ -598,7 +604,13 @@ class GroupeChiffre {
       });
       return DateTime.tryParse('${r['editedAt']}');
     } on ApiException catch (e) {
-      if (e.code == 'VERSION_PERIMEE') throw const CleGroupeAbsente();
+      if (e.code == 'VERSION_PERIMEE') {
+        // Périmée parce qu'un membre est parti, ou qu'un arrivant attend sa
+        // clé (11/12/2026) : le rattrapage tire la nouvelle version si
+        // personne ne l'a fait ; la tentative suivante de l'envoi la prendra.
+        unawaited(rattraper(convId, force: true));
+        throw const CleGroupeAbsente();
+      }
       rethrow;
     }
   }
