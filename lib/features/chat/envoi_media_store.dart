@@ -14,6 +14,13 @@ import 'envoi_media.dart';
 import 'envois_persistes.dart';
 import 'envoi_morceaux/envoi_morceaux_chiffre.dart';
 
+/// Le jeton qui branche [EnvoiMediaStore] au démarrage (`main.dart`). Un
+/// `ChangeNotifier` ne se met pas dans un `Provider` simple : la vérification de
+/// `provider` le refuse en mode debug.
+class EnvoisMediaBranches {
+  const EnvoisMediaBranches();
+}
+
 /// File des envois de médias, **hors de l'écran de discussion**.
 ///
 /// 🐛 **POURQUOI CE DÉPLACEMENT** (signalé sur device le 17/08/2026) : « j'envoie
