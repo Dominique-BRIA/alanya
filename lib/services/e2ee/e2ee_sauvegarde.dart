@@ -847,10 +847,12 @@ class E2eeSauvegarde {
    * et jumeau du web) ; le nouvel appareil la vérifie par le bloc de contrôle,
    * la range et refait la serrure avec le mot de passe qu'il vient de taper.
    *
-   * ⚠️ LA CLÉ PRIVÉE ÉPHÉMÈRE RESTE EN MÉMOIRE : le coffre n'a pas de place
-   * pour elle, et l'écrire à côté de lui, hors de sa file d'accès, réveillerait
-   * le défaut « Failed to unwrap key ». Une application relancée redemande
-   * (voir la veille).
+   * 🔴 LA CLÉ PRIVÉE ÉPHÉMÈRE EST RANGÉE DANS LE COFFRE depuis le 11/12/2026
+   * (`CoffreE2ee.rangerDemandeCle`, par sa file d'accès). Elle ne vivait
+   * qu'en mémoire : une application fermée par Android avant la réponse ne
+   * pouvait plus l'ouvrir, et redemandait toutes les 12 h — la fenêtre « Un
+   * appareil demande vos anciens messages » revenait sans fin sur le site.
+   * [reprendreDemande] la relit après un redémarrage.
    */
   ({String id, Uint8List priv})? _demande;
 
@@ -864,6 +866,7 @@ class E2eeSauvegarde {
     required String appareil,
     required String libelle,
     String? motDePasse,
+    CoffreE2ee? coffre,
   }) async {
     try {
       final paire = Curve.generateKeyPair();
@@ -875,11 +878,36 @@ class E2eeSauvegarde {
       });
       final id = r['id'] as String;
       _demande = (id: id, priv: Uint8List.fromList(paire.privateKey.serialize()));
+      if (coffre != null) {
+        try {
+          await coffre.rangerDemandeCle(id, _demande!.priv);
+        } catch (e) {
+          // Sans le coffre, on retombe sur la mémoire : comme avant.
+          debugPrint('[e2ee] clé de la demande non rangée : $e');
+        }
+      }
       return id;
     } catch (e) {
       debugPrint('[e2ee] demande de clé impossible : $e');
       return null;
     }
+  }
+
+  /// Efface la clé temporaire rangée ; ne lève jamais.
+  Future<void> _oublierDemande(CoffreE2ee coffre) async {
+    try {
+      await coffre.oublierDemandeCle();
+    } catch (_) {}
+  }
+
+  /// Une demande de cet appareil attend-elle, en mémoire OU rangée dans le
+  /// coffre (application relancée depuis) ? La reprend en mémoire si besoin.
+  Future<bool> reprendreDemande(CoffreE2ee coffre) async {
+    if (_demande != null) return true;
+    try {
+      _demande = await coffre.lireDemandeCle();
+    } catch (_) {}
+    return _demande != null;
   }
 
   /// Relit MA demande. `recue` : la clé est là, vérifiée et rangée.
@@ -892,14 +920,21 @@ class E2eeSauvegarde {
     String compte, {
     String? motDePasse,
   }) async {
-    final d = _demande;
+    var d = _demande;
+    if (d == null) {
+      try {
+        d = await coffre.lireDemandeCle();
+      } catch (_) {}
+    }
     if (d == null) return IssueDemande.aucune;
+    _demande = d;
     final Map<String, dynamic> r;
     try {
       r = await _api('GET', '/api/e2ee/demandes-cle/${Uri.encodeComponent(d.id)}', null);
     } on ApiException catch (e) {
       if (e.statusCode == 404) {
         _demande = null;
+        await _oublierDemande(coffre);
         return IssueDemande.aucune;
       }
       return IssueDemande.attente;
@@ -908,7 +943,9 @@ class E2eeSauvegarde {
     }
     final etat = r['etat'] as String? ?? '';
     if (etat == 'ouverte') return IssueDemande.attente;
+    // Close, quelle qu'en soit l'issue : la clé temporaire n'a plus d'usage.
     _demande = null;
+    await _oublierDemande(coffre);
     if (etat == 'servie' && r['enveloppe'] is String) {
       final Uint8List m;
       try {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -55,6 +56,8 @@ class VeilleSauvegarde {
 
   void brancher(BuildContext context) {
     _contexte = context;
+    // Les demandes écartées (« Plus tard ») des dernières 24 h.
+    unawaited(_lireEcartees());
     _signaux?.cancel();
     _signaux = context.read<RealtimeClient>().events.listen((e) {
       if (e['type'] == 'e2ee_sauvegarde' || e['type'] == 'e2ee_recuperation') {
@@ -131,7 +134,9 @@ class VeilleSauvegarde {
       final appareil = await DeviceRegistry.instance.deviceId();
 
       // ① Ma demande.
-      if (s.demandeEnAttente) {
+      // ⚠️ `reprendreDemande` et non `demandeEnAttente` : une demande faite
+      // avant que l'application ne soit fermée est rangée dans le coffre.
+      if (await s.reprendreDemande(pile.coffre)) {
         if (await s.relireDemandeCle(pile.coffre, compte) == IssueDemande.recue) {
           if (ctx.mounted) showAppSnackBar(tr(ctx, 'arch_cle_recue'));
           try {
@@ -143,6 +148,7 @@ class VeilleSauvegarde {
         final id = await s.demanderCleAuxAppareils(
           appareil: appareil,
           libelle: DeviceRegistry.instance.libelle,
+          coffre: pile.coffre,
         );
         if (id != null) {
           rt.sendSignalSauvegarde('demande_cle', id: id);
@@ -215,7 +221,7 @@ class VeilleSauvegarde {
       if (choix == 'oui' || choix == 'non') {
         await contacts.repondreInvitation(inv.id, choix == 'oui');
       } else {
-        _ecartees.add(inv.id);
+        _ecarter(inv.id);
       }
       return;
     }
@@ -246,8 +252,51 @@ class VeilleSauvegarde {
     } else if (choix == 'non') {
       await contacts.refuserAide(d);
     } else {
-      _ecartees.add(d.id);
+      _ecarter(d.id);
     }
+  }
+
+  /*
+   * « PLUS TARD » TIENT UNE JOURNÉE, MÊME APRÈS UNE RELANCE (11/12/2026), comme
+   * sur le site : il ne valait que tant que l'application restait ouverte, et
+   * Android la ferme souvent. Seuls des numéros de demande sont gardés.
+   */
+  static const _cleEcartees = 'demandes_ecartees_v1';
+  static const _dureeEcart = Duration(hours: 24);
+  bool _ecarteesLues = false;
+
+  void _ecarter(String id) {
+    _ecartees.add(id);
+    unawaited(() async {
+      try {
+        final p = await SharedPreferences.getInstance();
+        final m = _ecarteesValides(p.getString(_cleEcartees));
+        m[id] = DateTime.now().millisecondsSinceEpoch;
+        await p.setString(_cleEcartees, jsonEncode(m));
+      } catch (_) {}
+    }());
+  }
+
+  static Map<String, int> _ecarteesValides(String? brut) {
+    final limite = DateTime.now().millisecondsSinceEpoch - _dureeEcart.inMilliseconds;
+    try {
+      final m = jsonDecode(brut ?? '{}') as Map<String, dynamic>;
+      return {
+        for (final e in m.entries)
+          if (e.value is int && (e.value as int) > limite) e.key: e.value as int,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _lireEcartees() async {
+    if (_ecarteesLues) return;
+    _ecarteesLues = true;
+    try {
+      final p = await SharedPreferences.getInstance();
+      _ecartees.addAll(_ecarteesValides(p.getString(_cleEcartees)).keys);
+    } catch (_) {}
   }
 
   static String _cleRedemande(String compte) => 'demande_cle_derniere_$compte';
@@ -304,7 +353,7 @@ class VeilleSauvegarde {
       if (appareil != null) rt.sendSessionRevoked(appareil);
       if (ctx.mounted) showAppSnackBar(tr(ctx, 'arch_demande_refusee_ok'));
     } else {
-      _ecartees.add(d.id);
+      _ecarter(d.id);
     }
   }
 

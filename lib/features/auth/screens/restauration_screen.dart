@@ -296,6 +296,7 @@ class _RestaurationScreenState extends State<RestaurationScreen> {
         appareil: await DeviceRegistry.instance.deviceId(),
         libelle: DeviceRegistry.instance.libelle,
         motDePasse: widget.motDePasse,
+        coffre: pile.coffre,
       );
       if (id != null) rt.sendSignalSauvegarde('demande_cle', id: id);
       _idDemande = id;
