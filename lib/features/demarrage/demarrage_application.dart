@@ -91,33 +91,62 @@ class DemarrageApplication {
     Map<String, dynamic> f,
     Map<String, dynamic> maj,
   ) async {
-    final bouton = (f['bouton'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final action = bouton['action'] as String? ?? 'fermer';
-    final libelle = (bouton['libelle'] as String?)?.trim();
-    final lien = bouton['lien'] as String?;
-    final principal = await showDialog<bool>(
+    /*
+     * UN OU DEUX BOUTONS (11/12/2026, demande du user). Le serveur envoie la
+     * liste `boutons` ; un serveur plus ancien n'envoie que `bouton`. Le
+     * premier est le bouton plein, à droite ; le second, en texte, à sa gauche.
+     * Un seul bouton dont l'action n'est pas « fermer » : on ajoute « Fermer »,
+     * comme avant.
+     */
+    List<Map<String, dynamic>> boutons = [
+      for (final b in (f['boutons'] as List?) ?? const [])
+        if (b is Map) b.cast<String, dynamic>(),
+    ];
+    if (boutons.isEmpty) {
+      boutons = [(f['bouton'] as Map?)?.cast<String, dynamic>() ?? const {}];
+    }
+    final premier = boutons.first;
+    final second = boutons.length > 1 ? boutons[1] : null;
+
+    String libelleDe(BuildContext ctx, Map<String, dynamic> b, {bool secondaire = false}) {
+      final saisi = (b['libelle'] as String?)?.trim();
+      if (saisi != null && saisi.isNotEmpty) return saisi;
+      final action = b['action'] as String? ?? 'fermer';
+      return tr(ctx, action == 'lien'
+          ? 'app_fenetre_ouvrir'
+          : action == 'mise_a_jour'
+              ? 'app_fenetre_mettre_a_jour'
+              : secondaire
+                  ? 'maj_plus_tard'
+                  : 'app_fenetre_ok');
+    }
+
+    // Le bouton touché : 0 le premier, 1 le second ; nul = fermée sans choix.
+    final choisi = await showDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(f['titre'] as String? ?? ''),
         content: SingleChildScrollView(child: Text(f['texte'] as String? ?? '')),
         actions: [
-          if (action != 'fermer')
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr(ctx, 'app_fenetre_fermer'))),
+          if (second != null)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 1),
+              child: Text(libelleDe(ctx, second, secondaire: true)),
+            )
+          else if ((premier['action'] as String? ?? 'fermer') != 'fermer')
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'app_fenetre_fermer'))),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(libelle?.isNotEmpty == true
-                ? libelle!
-                : tr(ctx, action == 'lien'
-                    ? 'app_fenetre_ouvrir'
-                    : action == 'mise_a_jour'
-                        ? 'app_fenetre_mettre_a_jour'
-                        : 'app_fenetre_ok')),
+            onPressed: () => Navigator.pop(ctx, 0),
+            child: Text(libelleDe(ctx, premier)),
           ),
         ],
       ),
     );
     unawaited(api.post('/api/app/fenetres/${f['id']}/vue', const {}).then((_) {}, onError: (_) {}));
-    if (principal != true) return;
+    if (choisi == null) return;
+    final b = choisi == 1 && second != null ? second : premier;
+    final action = b['action'] as String? ?? 'fermer';
+    final lien = b['lien'] as String?;
     if (action == 'lien' && lien != null) await _ouvrir(lien);
     if (action == 'mise_a_jour') await ouvrirMiseAJour(maj);
   }
