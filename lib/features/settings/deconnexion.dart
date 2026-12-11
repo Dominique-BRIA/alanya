@@ -14,21 +14,36 @@ import '../../services/e2ee/e2ee_fournisseur.dart';
 import '../../theme/alanya_theme.dart';
 import '../auth/auth_controller.dart';
 
-/// Se déconnecter en quittant CET appareil : identité de chiffrement retirée
-/// du serveur, coffre vidé, puis session fermée.
+/// Se déconnecter : la session se ferme, le compte RESTE sur ce téléphone.
 ///
-/// 🔴 LE SEUL CHEMIN DE DÉCONNEXION. Quatre écrans appelaient
-/// `AuthController.logout()` directement, et aucun ne vidait le coffre :
-/// l'identité privée, les sessions et la clé de l'archive restaient sur le
-/// téléphone. Voir `E2eeService.oublierCetAppareil`.
+/// 🔴 CHANGÉ LE 11/12/2026 (comptes multiples, décision du user). Se
+/// déconnecter quittait l'appareil : identité de chiffrement retirée, coffre
+/// vidé, messages effacés. Désormais l'identité reste publiée, le coffre reste
+/// plein et les messages sont rangés à part (`ComptesTelephone`) : on revient
+/// avec son seul mot de passe, et les messages reçus entre-temps se
+/// déchiffrent au retour. Quitter le téléphone, c'est « Dissocier ».
+///
+/// ⚠️ LES ÉCRANS OUVERTS PAR-DESSUS L'ACCUEIL SONT FERMÉS D'ABORD : sans cela,
+/// Paramètres ou Profil restaient affichés au-dessus de la liste des comptes.
+Future<void> seDeconnecter(BuildContext context) async {
+  final auth = context.read<AuthController>();
+  Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+  await auth.logout();
+}
+
+/// Quitter CE téléphone pour de bon : identité de chiffrement retirée du
+/// serveur, coffre vidé, messages effacés, compte retiré de la liste.
+///
+/// Pour un compte qui disparaît (suppression). « Dissocier » a son propre
+/// chemin, qui libère d'abord le compte au serveur (`dissocier_telephone.dart`).
 ///
 /// ⚠️ LA PILE ET LE CONTRÔLEUR SONT LUS AVANT TOUT `await` : l'écran qui
 /// appelle peut disparaître pendant le retrait.
-Future<void> seDeconnecter(BuildContext context) async {
+Future<void> quitterCeTelephone(BuildContext context) async {
   final pile = context.e2ee;
   final auth = context.read<AuthController>();
   await pile?.service.oublierCetAppareil();
-  await auth.logout();
+  await auth.logout(garder: false);
 }
 
 /// Avertit si des messages chiffrés vont être perdus ; `true` = continuer.
@@ -81,12 +96,9 @@ Future<bool> confirmerPerteChiffree(
   return quandMeme == true;
 }
 
+/// ⚠️ PLUS D'AVERTISSEMENT DE PERTE ICI : se déconnecter ne perd plus rien
+/// (voir [seDeconnecter]). Il reste sur « Dissocier », qui, lui, efface.
 Future<void> confirmerDeconnexion(BuildContext context) async {
-  final continuer = await confirmerPerteChiffree(
-    context,
-    action: 'Se déconnecter quand même',
-  );
-  if (!continuer || !context.mounted) return;
   final danger = themed(
     context,
     light: Colors.red,

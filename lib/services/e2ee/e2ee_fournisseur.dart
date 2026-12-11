@@ -15,6 +15,7 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/authed_api.dart';
+import '../../core/comptes_telephone.dart';
 import '../../core/message_cache.dart';
 import 'e2ee_coffre.dart';
 import 'e2ee_renvois.dart';
@@ -149,6 +150,9 @@ class PileE2ee {
 
   Future<({List<MessageClair> messages, int illisibles})> _releverEtRangerSansDiffuser() =>
       fil.relever(ranger: (messages) async {
+        // Levé AVANT tout rangement : la relève n'acquitte pas, et les
+        // enveloppes attendent le retour du compte (voir [_compteChange]).
+        _compteChange();
         final ranges = <MessageClair>[];
         for (final m in messages) {
           final range = await MessageCache.rangeTexteDechiffre(
@@ -358,6 +362,26 @@ class PileE2ee {
     }
   }
 
+  /*
+   * 🔴 LA PILE D'UN COMPTE QUI N'EST PLUS OUVERT S'ARRÊTE (11/12/2026, comptes
+   * multiples). En passant de A à B, un travail de la pile de A peut encore
+   * être en vol. Le jeton est désormais celui de B : sans cette garde, A
+   * relèverait les enveloppes de B, ou rangerait ses propres messages dans le
+   * cache de B, revenu en place.
+   *
+   * ⚠️ PERSONNE CONNECTÉ (`null`) N'EST PAS UN CHANGEMENT : c'est le démarrage
+   * (la pile naît du profil en cache, avant que la session soit confirmée) et
+   * l'isolat d'arrière-plan des notifications, qui n'a pas de contrôleur.
+   */
+  void _compteChange() => _verifierCompte(compteId);
+
+  static void _verifierCompte(String compteId) {
+    final ouvert = CompteActif.id;
+    if (ouvert != null && ouvert != compteId) {
+      throw StateError('Pile de chiffrement d\'un compte qui n\'est plus ouvert.');
+    }
+  }
+
   static PileE2ee pour(AuthedApi api, String compteId) {
     /*
      * ⚠️ L'ADAPTATEUR EXISTE PARCE QUE LES SERVICES NE CONNAISSENT PAS
@@ -370,6 +394,7 @@ class PileE2ee {
       String chemin,
       Map<String, dynamic>? corps,
     ) {
+      _verifierCompte(compteId);
       /*
        * 🔴 CE `switch` A COÛTÉ UNE PANNE ENTIÈRE, ET C'EST SON `default` QUI
        * L'A CAUSÉE.

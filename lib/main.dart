@@ -30,7 +30,7 @@ import 'core/theme_controller.dart';
 import 'core/token_storage.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/auth_repository.dart';
-import 'features/auth/screens/welcome_screen.dart';
+import 'features/comptes/comptes_telephone_screen.dart';
 import 'features/stickers/stickers_service.dart';
 import 'features/account/account_repository.dart';
 import 'features/ai/ai_repository.dart';
@@ -440,7 +440,9 @@ class AuthGate extends StatelessWidget {
         );
 
       case AuthStatus.unauthenticated:
-        return const WelcomeScreen();
+        // Les comptes gardés sur ce téléphone s'il y en a, l'accueil sinon
+        // (comptes multiples, 11/12/2026).
+        return const EcranSansSession();
     }
   }
 }

@@ -823,6 +823,14 @@ class MessageCache {
     return rows.map(_rowToMessage).toList();
   }
 
+  /// Ferme la base : un changement de compte déplace son fichier
+  /// (`ComptesTelephone`). La prochaine lecture rouvre celle qui est en place.
+  static Future<void> fermer() async {
+    final db = _db;
+    _db = null;
+    await db?.close();
+  }
+
   /// Vide tout le cache (déconnexion).
   static Future<void> clear() async {
     final db = await _database();

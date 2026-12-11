@@ -20,6 +20,7 @@ import '../../core/device_registry.dart';
 import '../../core/geo_service.dart';
 import '../../core/push_service.dart';
 import '../../core/realtime_client.dart';
+import '../../core/comptes_telephone.dart';
 import '../../core/token_storage.dart';
 import '../../models/auth_user.dart';
 import '../contacts/contact_lists_repository.dart';
@@ -208,6 +209,10 @@ class AuthController extends ChangeNotifier {
       if (e["raison"] == raisonDissociation) {
         messageDeconnexion =
             "Ce téléphone a été dissocié de votre compte depuis un autre appareil.";
+        // Le compte n'est plus lié à ce téléphone : il quitte la liste des
+        // comptes gardés, comme après « Dissocier » fait ici.
+        await logout(garder: false);
+        return;
       }
       await logout();
     });
@@ -413,14 +418,26 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<void> completeSetup(AuthSession session) => _persist(session);
+  /// Un compte neuf : les fichiers en place, s'il en reste, ne sont à personne
+  /// et sont effacés (voir `ComptesTelephone.reprendre`).
+  Future<void> completeSetup(AuthSession session) async {
+    await ComptesTelephone.reprendre(session.user.id);
+    await _persist(session);
+  }
 
-  Future<void> completeLogin(AuthSession session) async {
+  /// Ouvre la session. Rend vrai si le compte était gardé sur ce téléphone et y
+  /// retrouve ses messages : la restauration de l'archive est alors inutile.
+  ///
+  /// 🔴 LES DONNÉES DU COMPTE REVIENNENT AVANT LA SESSION : `_persist` passe
+  /// l'application à l'accueil, dont les écrans lisent aussitôt le cache.
+  Future<bool> completeLogin(AuthSession session) async {
+    final retrouve = await ComptesTelephone.reprendre(session.user.id);
     await _persist(session);
     // Un message resté d'une éviction précédente n'a plus lieu d'être : on
     // vient de se reconnecter, l'incident est clos.
     messageDeconnexion = null;
     _annonceLesEvictions(session.sessionsFermees);
+    return retrouve;
   }
 
   /// Prévient TOUT DE SUITE les appareils que cette connexion vient de fermer.
@@ -470,7 +487,14 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> logout() async {
+  /// Ferme la session sur ce téléphone.
+  ///
+  /// [garder] (le cas ordinaire) : le compte reste sur le téléphone, avec ses
+  /// messages ; il y revient avec son seul mot de passe. Faux quand le compte
+  /// QUITTE le téléphone (dissocié, supprimé) : tout ce qui est à lui est
+  /// effacé, et il sort de la liste des comptes gardés.
+  Future<void> logout({bool garder = true}) async {
+    final compte = user;
     // Ferme tout écran d'appel natif encore affiché.
     //
     // CallKit vit HORS de l'application : ses écrans survivent à la
@@ -499,22 +523,33 @@ class AuthController extends ChangeNotifier {
       }
     }
     await _storage.clear();
-    await MessageCache.clear();
-    // Déconnecte le WebSocket avant de nettoyer la session.
+    // Le temps réel d'abord : un message reçu pendant le rangement rouvrirait
+    // une base à la place de celle qu'on range (voir `ComptesTelephone.ranger`).
     _realtime?.disconnect();
-    // Purge des caches offline : la session change, un autre user pourrait
-    // se connecter sur ce téléphone.
-    await ConversationCache.clear();
-    await CallCache.clear();
-    await ContactCache.clear();
-    await ContactListsRepository.oublierCache();
+    if (garder && compte != null) {
+      /*
+       * 🔴 LE COMPTE RESTE SUR CE TÉLÉPHONE (11/12/2026). Ses messages, ses
+       * conversations et ses réglages sont rangés à part, et reviendront à sa
+       * prochaine connexion ; le compte suivant n'en voit rien.
+       */
+      await ComptesTelephone.retenir(compte);
+      await ComptesTelephone.ranger(compte.id);
+    } else {
+      // Purge des caches offline : le compte quitte ce téléphone.
+      await MessageCache.clear();
+      await ConversationCache.clear();
+      await CallCache.clear();
+      await ContactCache.clear();
+      await ContactListsRepository.oublierCache();
+      await CacheEcrans.clear();
+      await NomsDonnes.vider();
+      // Les langues observées chez les correspondants d'un compte ne doivent
+      // pas servir d'indice au compte suivant sur le même téléphone.
+      await MemoireLangues.clear();
+      if (compte != null) await ComptesTelephone.retirer(compte.id);
+    }
     PrechargementEcrans.arreter();
     CodesConnexionWeb.instance.arreter();
-    await CacheEcrans.clear();
-    await NomsDonnes.vider();
-    // Les langues observées chez les correspondants d'un compte ne doivent pas
-    // servir d'indice au compte suivant sur le même téléphone.
-    await MemoireLangues.clear();
     _set(AuthStatus.unauthenticated, null);
   }
 
@@ -583,6 +618,12 @@ class AuthController extends ChangeNotifier {
     final wasAuth = status == AuthStatus.authenticated;
     status = s;
     user = u;
+    CompteActif.id = s == AuthStatus.authenticated ? u?.id : null;
+    // Le compte ouvert entre dans la liste des comptes gardés — c'est aussi ce
+    // qui y fait entrer celui qui était connecté avant la mise à jour.
+    if (s == AuthStatus.authenticated && u != null) {
+      unawaited(ComptesTelephone.adopter(u));
+    }
     notifyListeners();
     // Déclenche l'enregistrement du token FCM dès qu'on devient authentifié.
     // Corrige le bug de timing : le token n'était jamais enregistré car

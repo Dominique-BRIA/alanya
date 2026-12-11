@@ -289,6 +289,18 @@ class AuthRepository {
     await _api.post("/api/auth/logout", {"refreshToken": refreshToken});
   }
 
+  /// Libère le compte de ce téléphone, avec le jeton d'une session ouverte
+  /// pour l'occasion — un compte gardé mais pas ouvert (`ComptesTelephone`).
+  Future<void> dissocierAvecJeton(String accessToken) async {
+    await _api.post('/api/account/dissocier', const {}, bearer: accessToken);
+  }
+
+  /// Retire l'identité de chiffrement d'un appareil de ce compte, pour que ses
+  /// correspondants cessent de chiffrer pour un téléphone qui ne lira plus.
+  Future<void> retirerCleAppareil(String accessToken, int deviceId) async {
+    await _api.delete('/api/e2ee/cles?deviceId=$deviceId', bearer: accessToken);
+  }
+
   AuthSession _session(Map<String, dynamic> data) => AuthSession(
         AuthUser.fromJson(data["user"] as Map<String, dynamic>),
         data["accessToken"] as String,

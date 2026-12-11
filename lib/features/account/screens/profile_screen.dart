@@ -46,6 +46,7 @@ import '../../contacts/screens/invitation_qr_screen.dart';
 import '../../media/media_repository.dart';
 import '../../parametres/screens/sauvegarde_chiffree_screen.dart';
 import '../../settings/deconnexion.dart';
+import '../../comptes/comptes_telephone_screen.dart';
 import '../../settings/screens/settings_screen.dart';
 import '../../settings/widgets/preferences_section.dart';
 import '../account_repository.dart';
@@ -445,6 +446,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           _enTete(user),
+          const SizedBox(height: 12),
+          // Passer à un autre compte de ce téléphone (11/12/2026).
+          _carte(
+            child: TuileReglage(
+              icone: Icons.switch_account_outlined,
+              couleur: accentOf(context),
+              titre: tr(context, 'comptes_changer'),
+              sousTitre: tr(context, 'comptes_changer_sub'),
+              fin: chevronReglage(context),
+              margeHorizontale: 0,
+              onTap: () => ouvrirChangementDeCompte(context),
+            ),
+          ),
           _titreSection('Contacts préférés'),
           _contactsPreferes(),
           const SizedBox(height: 20),

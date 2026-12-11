@@ -64,7 +64,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
       // Compte supprimé : déconnexion locale (best-effort) puis retour à l'accueil.
       try {
         // Le compte n'existe plus : ses clés locales ne doivent pas lui survivre.
-        await seDeconnecter(context);
+        await quitterCeTelephone(context);
       } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).popUntil((route) => route.isFirst);

@@ -51,7 +51,20 @@ class _LoginScreenState extends State<LoginScreen> {
             password: _passwordCtrl.text,
           );
       if (!mounted) return;
-      await context.read<AuthController>().completeLogin(session);
+      final nav = Navigator.of(context);
+      final retrouve =
+          await context.read<AuthController>().completeLogin(session);
+
+      /*
+       * 🔴 UN COMPTE GARDÉ SUR CE TÉLÉPHONE RETROUVE SES MESSAGES TELS QU'IL
+       * LES A LAISSÉS (11/12/2026) : son coffre est resté plein, la pile
+       * reprendra l'archive au démarrage sans le mot de passe. L'écran de
+       * restauration ne servirait qu'à faire attendre.
+       */
+      if (retrouve) {
+        nav.popUntil((r) => r.isFirst);
+        return;
+      }
 
       /*
        * 🔴 LE MOT DE PASSE EST DÉJÀ LÀ — l utilisateur vient de le taper. C est
