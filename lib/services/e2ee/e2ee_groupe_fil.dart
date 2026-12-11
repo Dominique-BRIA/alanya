@@ -111,12 +111,33 @@ class GroupeChiffre {
   /// emballages, sans qu'aucun autre appareil soit en ligne.
   final ComptesE2ee comptes;
 
-  /// ÉCRIRE AU FORMAT 2 (sans signature par appareil) — faux tant que des
-  /// membres peuvent encore avoir une application qui ne lit que le format 1.
-  /// Le lot 5 le passe à vrai, avec l'activation réservée aux groupes dont
-  /// tous les membres ont une clé de compte. LIRE les deux formats est actif
-  /// dès maintenant.
-  static const ecrireFormat2 = false;
+  /// ÉCRIRE AU FORMAT 2 (sans signature par appareil) ? — étape 3, 10/12/2026.
+  ///
+  /// Ce n'est plus un interrupteur fixe : le SERVEUR le dit, groupe par
+  /// groupe (`format2` dans `GET …/e2ee`), quand tous les membres ont une clé
+  /// de compte et une application qui lit le format 2. La réponse est retenue
+  /// [_dureeFormat] : un membre arrivé avec une vieille application fait
+  /// repasser le groupe au format 1 au plus tard après ce délai. Sans réponse,
+  /// la dernière connue, sinon le format 1 — lisible par tous. LIRE les deux
+  /// formats est actif depuis le lot 3. Jumeau de `ecrireFormat2` (web).
+  static const _dureeFormat = Duration(minutes: 5);
+  final _formats = <String, ({bool v2, DateTime le})>{};
+
+  /// Alimenté par `E2eeFil.etatComplet` et par [ecrireFormat2].
+  void noteFormat(String convId, bool v2) => _formats[convId] = (v2: v2, le: DateTime.now());
+
+  Future<bool> ecrireFormat2(String convId) async {
+    final connu = _formats[convId];
+    if (connu != null && DateTime.now().difference(connu.le) < _dureeFormat) return connu.v2;
+    try {
+      final r = await _api('GET', '/api/conversations/$convId/e2ee', null);
+      final v2 = r['format2'] == true;
+      noteFormat(convId, v2);
+      return v2;
+    } catch (_) {
+      return connu?.v2 ?? false;
+    }
+  }
 
   final E2eeService _service;
   final Future<Map<String, dynamic>> Function(
@@ -421,6 +442,18 @@ class GroupeChiffre {
       final locales = {for (final v in await trousseau(convId)) v.n: v.cle};
       if (locales.isEmpty) return 0;
       final r = await _api('GET', '/api/conversations/$convId/e2ee/manquants', null);
+      /*
+       * FAÇON A (10/12/2026) : un arrivant à historique caché attend une
+       * nouvelle clé (lien d'invitation, demande acceptée, administrateur
+       * hors ligne…). Ce téléphone a les clés : il la tire. Un autre membre
+       * l'a fait au même moment → conflit ou « inutile », sans gravité.
+       */
+      if (r['rotationArrivee'] == true) {
+        try {
+          await changerCle(convId, 'ARRIVEE');
+        } catch (_) {}
+        return 0;
+      }
       final pourMoi = <Map<String, dynamic>>[];
       final pourAutres = <Map<String, dynamic>>[];
       for (final m in ((r['manquants'] as List?) ?? const []).cast<Map<String, dynamic>>()) {
@@ -497,7 +530,13 @@ class GroupeChiffre {
       });
       return r['id'] as String;
     } on ApiException catch (e) {
-      if (e.code == 'VERSION_PERIMEE') throw const CleGroupeAbsente();
+      if (e.code == 'VERSION_PERIMEE') {
+        // Périmée parce qu'un membre est parti, ou qu'un arrivant attend sa
+        // clé (11/12/2026) : le rattrapage tire la nouvelle version si
+        // personne ne l'a fait ; la tentative suivante de l'envoi la prendra.
+        unawaited(rattraper(convId, force: true));
+        throw const CleGroupeAbsente();
+      }
       rethrow;
     }
   }
@@ -529,7 +568,7 @@ class GroupeChiffre {
     final charge = ecrireCharge(id, texte, media, replyToId, genre);
     final contexte = g.ContexteGroupe(
         convId: convId, messageId: id, version: courante.n, expediteurId: moi, deviceId: appareil);
-    final corps = ecrireFormat2
+    final corps = await ecrireFormat2(convId)
         ? g.chiffrerMessageGroupeV2(charge, courante.cle, contexte)
         : g.chiffrerMessageGroupe(charge, courante.cle, contexte, (await _maPaire()).priv);
     return (id: id, groupe: {'version': courante.n, 'appareil': appareil, 'corps': corps});
@@ -555,7 +594,7 @@ class GroupeChiffre {
         version: courante.n,
         expediteurId: moi,
         deviceId: appareil);
-    final corps = ecrireFormat2
+    final corps = await ecrireFormat2(convId)
         ? g.chiffrerMessageGroupeV2(charge, courante.cle, contexte)
         : g.chiffrerMessageGroupe(charge, courante.cle, contexte, (await _maPaire()).priv);
     try {
@@ -565,7 +604,13 @@ class GroupeChiffre {
       });
       return DateTime.tryParse('${r['editedAt']}');
     } on ApiException catch (e) {
-      if (e.code == 'VERSION_PERIMEE') throw const CleGroupeAbsente();
+      if (e.code == 'VERSION_PERIMEE') {
+        // Périmée parce qu'un membre est parti, ou qu'un arrivant attend sa
+        // clé (11/12/2026) : le rattrapage tire la nouvelle version si
+        // personne ne l'a fait ; la tentative suivante de l'envoi la prendra.
+        unawaited(rattraper(convId, force: true));
+        throw const CleGroupeAbsente();
+      }
       rethrow;
     }
   }
@@ -702,18 +747,20 @@ class GroupeChiffre {
   /// moi compris (mes AUTRES appareils ; celui-ci est exclu).
   ///
   /// ⚠️ UN MEMBRE INJOIGNABLE N'ARRÊTE PAS LES AUTRES : il est compté.
+  /// [versionMin] (façon A, 10/12/2026) : la plus petite version due à
+  /// chaque membre (`versionMinCle` de la liste des membres). Un arrivant à
+  /// historique caché ne reçoit que les versions à partir de la sienne —
+  /// sinon l'ancien système lui donnerait le trousseau entier, donc le passé.
+  /// Absent : toutes. Jumeau du web.
   Future<BilanDistribution> distribuer(
     String convId,
     String motif,
     List<g.VersionCle> versions,
-    Iterable<String> destinataires,
-  ) async {
+    Iterable<String> destinataires, {
+    Map<String, int?> versionMin = const {},
+  }) async {
     final moi = _monCompte;
     final monAppareil = await _monDeviceId();
-    final charges = [
-      for (final morceau in decouperVersions(versions))
-        g.ecrireChargeTrousseau(g.Trousseau(convId: convId, motif: motif, versions: morceau)),
-    ];
     final enveloppes = <Map<String, dynamic>>[];
     final sansAppareil = <String>[];
     final echecs = <String>[];
@@ -723,11 +770,19 @@ class GroupeChiffre {
      * en ligne. Trousseau ENTIER, scellé pour l'identité de l'appareil, signé
      * par la mienne ; elle remplace la précédente.
      */
-    final chargeEntiere =
-        g.ecrireChargeTrousseau(g.Trousseau(convId: convId, motif: motif, versions: versions));
     final maCle = (await _maPaire()).priv;
     final boites = <Map<String, dynamic>>[];
     for (final uid in destinataires.toSet()) {
+      final min = versionMin[uid];
+      final siennes = min == null ? versions : versions.where((v) => v.n >= min).toList();
+      // Rien ne lui est encore dû : la nouvelle version arrivera avec la rotation.
+      if (siennes.isEmpty) continue;
+      final charges = [
+        for (final morceau in decouperVersions(siennes))
+          g.ecrireChargeTrousseau(g.Trousseau(convId: convId, motif: motif, versions: morceau)),
+      ];
+      final chargeEntiere =
+          g.ecrireChargeTrousseau(g.Trousseau(convId: convId, motif: motif, versions: siennes));
       try {
         final appareils =
             await _service.ouvrirSessions(uid, exclure: uid == moi ? monAppareil : null);
@@ -819,14 +874,56 @@ class GroupeChiffre {
     return (deja: false, bilan: bilan);
   }
 
+  /// CHIFFRE AU DÉMARRAGE les groupes prêts (décision du user, 10/12/2026).
+  ///
+  /// Le serveur rend les groupes dont je suis membre, encore en clair, et
+  /// chiffrables tout de suite (`GET /api/e2ee/groupes-a-chiffrer`). On les
+  /// chiffre UN PAR UN, en arrière-plan, au plus [max] par démarrage :
+  /// chiffrer un grand groupe coûte, et l'ouverture ne doit pas ralentir. Le
+  /// reste se fera aux démarrages suivants — ou à l'ouverture du groupe, qui
+  /// reste le filet. Rend les groupes traités (déjà chiffrés compris), pour
+  /// que la pile les note chiffrés. Ne lève jamais. Jumeau du site.
+  Future<List<String>> chiffrerGroupesPrets({int max = 5}) async {
+    final traites = <String>[];
+    List<String> groupes;
+    try {
+      final r = await _api('GET', '/api/e2ee/groupes-a-chiffrer', null);
+      groupes = ((r['groupes'] as List?) ?? const []).whereType<String>().toList();
+    } catch (_) {
+      return traites;
+    }
+    for (final convId in groupes.take(max)) {
+      try {
+        await activer(convId);
+        traites.add(convId);
+      } catch (_) {
+        // Pas cette fois : on réessaiera au prochain démarrage.
+      }
+    }
+    return traites;
+  }
+
   /// Le nouveau membre reçoit TOUT le trousseau : il lira l'historique
-  /// (décision du user).
+  /// (décision du user) — SAUF si le groupe cache l'historique aux nouveaux.
+  ///
+  /// FAÇON A (10/12/2026) : un nouveau venu à qui aucune version existante
+  /// n'est due (`versionMinCle` au-delà de la clé courante) fait tirer une
+  /// NOUVELLE clé pour tout le groupe, au lieu de recevoir la clé en cours
+  /// (donc le passé). Jumeau du web (`rotationRequise`).
   Future<BilanDistribution> partagerAvecNouveaux(String convId, Iterable<String> userIds) async {
     final versions = await trousseauAvecRepli(convId);
     if (versions.isEmpty) throw const CleGroupeAbsente();
+    final membres = await _membres(convId);
+    final versionMin = {for (final m in membres) m['id'] as String: m['versionMinCle'] as int?};
+    final courante = versions.map((v) => v.n).fold<int>(0, max);
+    final cibles = userIds.toSet();
+    if (cibles.any((u) => (versionMin[u] ?? 0) > courante)) {
+      final r = await changerCle(convId, 'ARRIVEE');
+      return r?.bilan ?? (appareils: 0, boites: 0, sansAppareil: const <String>[], echecs: const <String>[]);
+    }
     // v2 : les emballages des nouveaux, en plus de l'ancien envoi (lot 3).
     unawaited(rattraper(convId, force: true));
-    return distribuer(convId, 'AJOUT', versions, userIds);
+    return distribuer(convId, 'AJOUT', versions, userIds, versionMin: versionMin);
   }
 
   /// Après un ajout par numéro : retrouve les comptes ajoutés, et partage.
@@ -855,8 +952,19 @@ class GroupeChiffre {
     final neuve =
         g.VersionCle(n: attendue, cle: g.genererCleGroupe(), creeLe: DateTime.now().millisecondsSinceEpoch);
     final versions = await ranger(convId, [...await trousseauAvecRepli(convId), neuve]);
+    final membres = await _membres(convId);
+    /*
+     * ⚠️ DANS LE TROUSSEAU, « MANUEL » POUR UNE ARRIVÉE : le motif voyage dans
+     * la charge, et les applications déjà installées refusent un motif qu'elles
+     * ne connaissent pas. ARRIVEE ne sert qu'au serveur.
+     */
     final bilan = await distribuer(
-        convId, motif, versions, (await _membres(convId)).map((m) => m['id'] as String));
+      convId,
+      motif == 'ARRIVEE' ? 'MANUEL' : motif,
+      versions,
+      membres.map((m) => m['id'] as String),
+      versionMin: {for (final m in membres) m['id'] as String: m['versionMinCle'] as int?},
+    );
     // v2 : la nouvelle version, emballée pour chacun (lot 3).
     unawaited(rattraper(convId, force: true));
     return (version: attendue, bilan: bilan);

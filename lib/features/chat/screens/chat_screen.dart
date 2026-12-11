@@ -123,6 +123,7 @@ import '../../../widgets/media/sending_media_bubble.dart';
 import '../chat_media_integration.dart';
 import '../../../widgets/media/gps_preview.dart';
 import 'media_gallery_viewer.dart';
+import '../preparations_envoi.dart';
 import '../transfert_appareil.dart';
 import '../sortie_document_sensible.dart';
 import '../../../services/e2ee/e2ee_media_ouverture.dart';
@@ -465,9 +466,15 @@ class _ChatScreenState extends State<ChatScreen>
   /// Fond du bloc de citation dans une bulle reçue. En Nuit, le modèle demande
   /// un creux plus sombre que la bulle ; en clair on garde le sable et son
   /// opacité d'origine, qui diffère selon l'emplacement d'où l'appel vient.
-  Color _quoteBgRecv(double lightAlpha) => _dark
-      ? surfacesOf(context).fond.withValues(alpha: 0.35)
-      : AlanyaColors.sand.withOpacity(lightAlpha);
+  // Le fond d'une citation dans une bulle REÇUE. En Noir, la bulle est
+  // blanche et la citation y fait un bloc SOMBRE, à texte BLANC (10/12/2026,
+  // demande du user : « le texte doit être du blanc ») — voir [_citationTexte].
+  // Avant : un voile noir à 35 % sous du texte foncé, peu lisible.
+  Color _quoteBgRecv(double lightAlpha) => estNoir(context)
+      ? AlanyaColors.noir3
+      : _dark
+          ? surfacesOf(context).fond.withValues(alpha: 0.35)
+          : AlanyaColors.sand.withOpacity(lightAlpha);
 
   /// Bandeau d'enregistrement vocal en cours.
   Color get _recordBg => _dark
@@ -496,6 +503,11 @@ class _ChatScreenState extends State<ChatScreen>
 
   /// Les envois que j'ai annulés : leur fin en erreur ne mérite pas d'alerte.
   final Set<String> _annulesParMoi = {};
+
+  /// Envois chiffrés annulés PENDANT leur préparation (21/11/2026), par
+  /// identifiant de bulle : l'envoi s'arrête à l'étape suivante, sans que le
+  /// cliquet avance ni qu'aucun message parte.
+  final Set<String> _annuleesEnPreparation = {};
 
   /// L'envoi en morceaux derrière une bulle d'attente, une fois confié.
   EnvoiMorceauxSuivi? _envoiDeBulle(String tempId) {
@@ -688,6 +700,7 @@ class _ChatScreenState extends State<ChatScreen>
     // qu'on n'en sorte : on s'abonne pour suivre leur progression, et
     // `_rebuildCombined` en refait les bulles.
     EnvoiMediaStore.instance.addListener(_surEnvois);
+    PreparationsEnvoi.instance.addListener(_surEnvois);
     _rtSub = rt.events.listen(_onRealtimeEvent);
     // ⚠️ Une relève faite par un AUTRE écran doit aussi remplir ce fil : une
     // enveloppe ne se relève qu’une fois. Voir `PileE2ee.releves`.
@@ -745,6 +758,12 @@ class _ChatScreenState extends State<ChatScreen>
   /// saisie, un avis à la place — le serveur refuserait de toute façon.
   bool get _annonceSansMoi =>
       widget.isGroup && (_reglagesGroupe?.adminsSeulsEcrivent ?? false) && !_jeSuisAdmin;
+
+  /// JE NE FAIS PLUS PARTIE DE CE GROUPE (recette du 10/12/2026). Retiré ou
+  /// parti : les messages déjà lus restent, mais la zone de saisie laisse la
+  /// place à une phrase qui le dit. Appris par le serveur (`PLUS_MEMBRE`) au
+  /// chargement du fil, ou en direct par `groupe_retire`. Jumeau du site.
+  ({bool exclu, String? par})? _depart;
 
   /// Le libellé de la mention collective.
   ///
@@ -1058,6 +1077,7 @@ class _ChatScreenState extends State<ChatScreen>
     // téléversements en cours doivent continuer quand l'écran meurt. C'est tout
     // l'objet du magasin.
     EnvoiMediaStore.instance.removeListener(_surEnvois);
+    PreparationsEnvoi.instance.removeListener(_surEnvois);
     _rtSub?.cancel();
     _relevesSub?.cancel();
     _restaurationsSub?.cancel();
@@ -1355,6 +1375,11 @@ class _ChatScreenState extends State<ChatScreen>
         return;
       }
       unawaited(_releverChiffres());
+    } else if (type == "groupe_retire") {
+      // Retiré de CE groupe à l'instant : on recharge le fil, le serveur
+      // répond `PLUS_MEMBRE` et dit qui m'a retiré.
+      if (e["convId"] != widget.convId) return;
+      unawaited(_load());
     } else if (type == "e2ee_trousseau") {
       /*
        * La clé de CE groupe vient d'arriver (lot 7) : on la relève, et les
@@ -1939,6 +1964,18 @@ class _ChatScreenState extends State<ChatScreen>
       // version du serveur arrivait : on ne perd pas sa lecture.
       if (_estEnBasReel) _scrollToBottom(immediat: true);
       _traduitAutomatiquement();
+    } on ApiException catch (e) {
+      // Plus membre : les messages du cache restent affichés (comme sur
+      // WhatsApp), la zone de saisie laisse la place à une phrase.
+      if (mounted) {
+        setState(() {
+          if (e.code == 'PLUS_MEMBRE') {
+            final par = e.detail?['par'];
+            _depart = (exclu: e.detail?['exclu'] == true, par: par is String && par.isNotEmpty ? par : null);
+          }
+          _loading = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     } finally {
@@ -2141,6 +2178,27 @@ class _ChatScreenState extends State<ChatScreen>
             createdAt: e.creeA,
           ),
     ];
+    // Les envois qui attendent la fin d'une compression (21/11/2026) : leur
+    // bulle « Compression… » vit dans `PreparationsEnvoi`, pas ici.
+    for (final p in PreparationsEnvoi.instance.pour(widget.convId)) {
+      if (!_messages.any((m) => m.id == p.id)) {
+        provisoires.add(Message(
+          id: p.id,
+          convId: p.convId,
+          senderId: _myId ?? "",
+          content: p.legende,
+          type: p.msgType,
+          status: "PENDING",
+          replyToId: p.replyToId,
+          replyTo: null,
+          media: [
+            MessageMedia(
+                id: p.id, url: '', mimeType: 'application/octet-stream', chiffre: true)
+          ],
+          createdAt: p.creeA,
+        ));
+      }
+    }
     // 🐛 Même chose pour un envoi CHIFFRÉ en morceaux (27/10/2026, « je vois
     // les APK puis ils disparaissent ») : sa copie venait du cache, puis la
     // synchronisation l'effaçait — le serveur ne publie qu'au dernier morceau.
@@ -4052,7 +4110,9 @@ class _ChatScreenState extends State<ChatScreen>
   /// occupe toute la ligne disponible.
   Widget _citationTexte(String auteur, String apercu, bool mine,
       {double largeurMax = 220}) {
-    final onColor = _bubbleTextColor(mine);
+    // En Noir, la citation reçue est un bloc sombre ([_quoteBgRecv]) : texte
+    // blanc, et non la couleur foncée de la bulle blanche.
+    final onColor = (!mine && estNoir(context)) ? Colors.white : _bubbleTextColor(mine);
     final barColor = mine ? Colors.white70 : _accentSoft;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -4214,8 +4274,54 @@ class _ChatScreenState extends State<ChatScreen>
     );
     if (apercu == null || apercu.fichiers.isEmpty) return; // annulé
 
-    await _lanceEnvoiMedias(
-        apercu.fichiers, apercu.legende, apercu.mentions, apercu.vueUnique);
+    await _lanceEnvoiApresApercu(apercu, apercu.legende);
+  }
+
+  /// Envoie ce que rend l'écran d'aperçu — tout de suite, ou à la fin des
+  /// compressions s'il a été fermé avant ([MediaCaptionResult.preparation]).
+  Future<void> _lanceEnvoiApresApercu(
+      MediaCaptionResult apercu, String? legende) async {
+    final preparation = apercu.preparation;
+    if (preparation == null) {
+      await _lanceEnvoiMedias(
+          apercu.fichiers, legende, apercu.mentions, apercu.vueUnique);
+      return;
+    }
+
+    /*
+     * ⚡ CONFIÉ AU SERVICE, PAS À CET ÉCRAN (21/11/2026, demande du user : « la
+     * compression doit continuer même si on quitte la conversation, même si
+     * l'application est fermée »). `PreparationsEnvoi` attend la fin de la
+     * compression puis lance l'envoi ordinaire ; cet écran n'en montre que la
+     * bulle « Compression… ». Même décision de chiffrement que
+     * [_lanceEnvoiMedias], prise ICI tant que l'écran est là.
+     */
+    _proposerEnHaut();
+    final replyId = _replyTo?.id;
+    if (_replyTo != null) setState(() => _replyTo = null);
+    final pileAvant = context.e2ee;
+    if (pileAvant != null && !_filChiffre && !pileAvant.fil.etatConnu(widget.convId)) {
+      await _lireEtatChiffrement();
+      if (!mounted) return;
+    }
+    final pile = context.e2ee;
+    final moi = _myId;
+    final chiffre = _filChiffre && pile != null && _cheminChiffre && moi != null;
+    unawaited(PreparationsEnvoi.instance.lancer(
+      convId: widget.convId,
+      fichiers: apercu.fichiers,
+      compresses: preparation.fichiers,
+      avancement: preparation.avancement,
+      annulerCompression: preparation.annuler,
+      legende: legende,
+      mentions: apercu.mentions,
+      replyToId: replyId,
+      vueUnique: apercu.vueUnique,
+      chiffre: chiffre,
+      pairId: widget.otherUserId,
+      moi: moi,
+    ));
+    _scrollToBottom();
   }
 
   // ══════════════════════════════════════════════
@@ -4379,14 +4485,7 @@ class _ChatScreenState extends State<ChatScreen>
         // Tant que son envoi existe, quel que soit l'état affiché (30/10/2026).
         else if (d == null &&
             (m.status == "PENDING" || _envoisChiffres.containsKey(m.id)))
-          _envoiChiffreEnCours(
-            suivi: _envoiDeBulle(m.id),
-            octets: _envoisChiffres[m.id]?.fichier.bytes,
-            mime: _envoisChiffres[m.id]?.fichier.mimeType ?? '',
-            progression: _envoisChiffres[m.id]?.progression ??
-                ValueNotifier<double>(0),
-            preparation: _envoisChiffres[m.id]?.preparation,
-          )
+          _bulleEnvoiEnCours(m)
         else if (d != null)
           BulleMediaChiffre(
             descripteur: d,
@@ -4507,12 +4606,19 @@ class _ChatScreenState extends State<ChatScreen>
               cheminClair: fichier.fichierContenu,
             ),
             onPreparation: (f) => suivi.preparation.value = f,
+            annule: () => _annuleesEnPreparation.contains(tempId),
           );
         } on ApiException catch (e) {
           // Un serveur qui ne connaît pas encore l'envoi en morceaux : on
           // retombe sur l'envoi d'un seul bloc, qui marchait avant.
           if (e.statusCode != 404) rethrow;
         }
+      }
+      // ✕ pressé juste après la dernière vérification : l'envoi vient d'être
+      // confié à Android, on l'abandonne comme le ✕ ordinaire.
+      if (enMorceaux != null && _annuleesEnPreparation.contains(tempId)) {
+        await abandonnerEnvoiMorceaux(enMorceaux);
+        throw const EnvoiAnnule();
       }
       if (enMorceaux != null) {
         confie = true;
@@ -4543,6 +4649,7 @@ class _ChatScreenState extends State<ChatScreen>
         replyToId: replyToId,
         vueUnique: vueUnique,
         onProgression: (r) => suivi.progression.value = r,
+        annule: () => _annuleesEnPreparation.contains(tempId),
       );
       if (!mounted) return;
       setState(() {
@@ -4552,16 +4659,88 @@ class _ChatScreenState extends State<ChatScreen>
         _rebuildCombined();
       });
     } catch (e) {
+      final annule = e is EnvoiAnnule || _annuleesEnPreparation.contains(tempId);
+      /*
+       * 🔁 UN ÉCHEC NE FAIT PLUS DISPARAÎTRE LE FICHIER (21/11/2026). La bulle
+       * partait avec une alerte, et il fallait tout rechoisir. L'envoi passe
+       * au service hors écran : sans réseau, il attend et repart seul ; sur
+       * un refus, sa bulle propose « Réessayer » et « Supprimer ». Le fichier
+       * repartira chiffré de nouveau, avec une clé neuve — jamais en clair.
+       */
+      if (!annule) {
+        unawaited(PreparationsEnvoi.instance.confierApresEchec(
+          convId: widget.convId,
+          fichier: fichier,
+          legende: legende,
+          replyToId: replyToId,
+          vueUnique: vueUnique,
+          pairId: pair,
+          moi: moi,
+          reseau: PreparationsEnvoi.estPanneReseau(e),
+          erreur: e is ApiException ? e.message : null,
+        ));
+      }
       if (!mounted) return;
       setState(() {
         _messages = _messages.where((m) => m.id != tempId).toList();
         _rebuildCombined();
       });
-      showAppSnackBar("$erreur : $e");
     } finally {
+      _annuleesEnPreparation.remove(tempId);
       // Confié en morceaux : c'est le suivi qui libérera la bulle.
       if (!confie) _libererSuiviChiffre(tempId);
     }
+  }
+
+  /// La bulle d'un envoi pas encore publié : celui de cet écran, ou celui du
+  /// service des envois hors écran (compression, attente du réseau, échec).
+  Widget _bulleEnvoiEnCours(Message m) {
+    final p = PreparationsEnvoi.instance.parId(m.id);
+    if (p != null) {
+      final etat = p.etat;
+      return _envoiChiffreEnCours(
+        suivi: null,
+        octets: p.premier.bytes,
+        mime: p.premier.mimeType,
+        progression: ValueNotifier<double>(0),
+        preparation: p.avancement,
+        libellePreparation: etat == EtatPreparation.compression
+            ? tr(context, 'envoi_compression')
+            : (p.chiffre ? null : tr(context, 'sending')),
+        attenteReseau: etat == EtatPreparation.attenteReseau,
+        erreur: etat == EtatPreparation.echec ? p.erreur : null,
+        onReessayer: etat == EtatPreparation.echec
+            ? () => PreparationsEnvoi.instance.reessayer(p.id)
+            : null,
+        onSupprimer: etat == EtatPreparation.echec
+            ? () => unawaited(PreparationsEnvoi.instance.annuler(p.id))
+            : null,
+        onAnnulerPreparation: () =>
+            unawaited(PreparationsEnvoi.instance.annuler(p.id)),
+      );
+    }
+    return _envoiChiffreEnCours(
+      suivi: _envoiDeBulle(m.id),
+      octets: _envoisChiffres[m.id]?.fichier.bytes,
+      mime: _envoisChiffres[m.id]?.fichier.mimeType ?? '',
+      progression:
+          _envoisChiffres[m.id]?.progression ?? ValueNotifier<double>(0),
+      preparation: _envoisChiffres[m.id]?.preparation,
+      onAnnulerPreparation: _envoisChiffres.containsKey(m.id)
+          ? () => _annulerPreparationChiffree(m.id)
+          : null,
+    );
+  }
+
+  /// ✕ sur un envoi chiffré qui se prépare encore (21/11/2026) : la bulle part
+  /// tout de suite ; l'envoi s'arrête à l'étape suivante — voir l'argument
+  /// `annule` de `SuiviEnvoisMorceaux.lancer` et de `EnvoiMediaChiffre.envoyer`.
+  void _annulerPreparationChiffree(String tempId) {
+    _annuleesEnPreparation.add(tempId);
+    setState(() {
+      _messages = _messages.where((m) => m.id != tempId).toList();
+      _rebuildCombined();
+    });
   }
 
   /// La bulle d'un envoi chiffré, avec pause, reprise et annulation dès qu'il
@@ -4572,6 +4751,14 @@ class _ChatScreenState extends State<ChatScreen>
     required String mime,
     required ValueListenable<double> progression,
     ValueListenable<double>? preparation,
+    String? libellePreparation,
+    bool attenteReseau = false,
+    String? erreur,
+    VoidCallback? onReessayer,
+    VoidCallback? onSupprimer,
+    /// ✕ avant que l'envoi soit confié à Android (préparation, compression,
+    /// attente du réseau). Ensuite, c'est l'annulation de l'envoi en morceaux.
+    VoidCallback? onAnnulerPreparation,
   }) {
     final moteur = SuiviEnvoisMorceaux.instance;
     return EnvoiChiffreEnCours(
@@ -4579,10 +4766,17 @@ class _ChatScreenState extends State<ChatScreen>
       mime: mime,
       progression: progression,
       preparation: preparation,
+      libellePreparation: libellePreparation,
+      attenteReseau: attenteReseau,
+      erreur: erreur,
+      onReessayer: onReessayer,
+      onSupprimer: onSupprimer,
       enPause: suivi?.enPause,
       onPause: suivi == null ? null : () => unawaited(moteur.mettreEnPause(suivi)),
       onReprendre: suivi == null ? null : () => unawaited(moteur.relancer(suivi)),
-      onAnnuler: suivi == null ? null : () => unawaited(_annulerEnvoiChiffre(suivi)),
+      onAnnuler: suivi != null
+          ? () => unawaited(_annulerEnvoiChiffre(suivi))
+          : (onReessayer != null ? null : onAnnulerPreparation),
     );
   }
 
@@ -4650,13 +4844,32 @@ class _ChatScreenState extends State<ChatScreen>
       });
     } catch (e) {
       // Annulé par moi : la bulle part, sans alerte.
-      final annule = _annulesParMoi.remove(envoi.reservation.id);
+      final annule =
+          _annulesParMoi.remove(envoi.reservation.id) || e is EnvoiAnnule;
+      // Raté : abandonné proprement, puis confié au service, qui propose
+      // « Réessayer » (ou attend le réseau). Fait même écran fermé.
+      final fichier = _envoisChiffres[tempId]?.fichier;
+      if (!annule && fichier != null) {
+        await abandonnerEnvoiMorceaux(envoi);
+        unawaited(PreparationsEnvoi.instance.confierApresEchec(
+          convId: widget.convId,
+          fichier: fichier,
+          legende: legende,
+          replyToId: replyToId,
+          vueUnique: vueUnique,
+          pairId: pair,
+          moi: moi,
+          reseau: PreparationsEnvoi.estPanneReseau(e),
+          erreur: e is ApiException ? e.message : null,
+        ));
+      } else if (!annule) {
+        showAppSnackBar("$erreur : $e");
+      }
       if (!mounted) return;
       setState(() {
         _messages = _messages.where((m) => m.id != tempId).toList();
         _rebuildCombined();
       });
-      if (!annule) showAppSnackBar("$erreur : $e");
     } finally {
       _bulleDeMessage.remove(envoi.messageId);
       envoi.progression.removeListener(relayer);
@@ -4958,12 +5171,8 @@ class _ChatScreenState extends State<ChatScreen>
       monId: _myId,
     );
     if (apercu == null || apercu.fichiers.isEmpty || !mounted) return;
-    await _lanceEnvoiMedias(
-      apercu.fichiers,
-      apercu.legende ?? (texte.isEmpty ? null : texte),
-      apercu.mentions,
-      apercu.vueUnique,
-    );
+    await _lanceEnvoiApresApercu(
+        apercu, apercu.legende ?? (texte.isEmpty ? null : texte));
   }
 
   /// Contacts portés par un message, ou liste vide si la charge est illisible.
@@ -5557,6 +5766,26 @@ class _ChatScreenState extends State<ChatScreen>
         peutEncoreSupprimerPourTous(m.createdAt);
     final scope = await _showDeleteDialog(canDeleteForAll);
     if (scope == null || !mounted) return;
+    // Toujours confirmer une suppression (demande du user, 27/11/2026) : le
+    // choix « pour moi / pour tous » ne suffisait pas, un appui la lançait.
+    final pourMoi = scope == "me";
+    final oui = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr(ctx, pourMoi ? 'suppr_msg_moi_q' : 'suppr_msg_tous_q')),
+        content: Text(tr(ctx, pourMoi ? 'suppr_msg_moi_d' : 'suppr_msg_tous_d')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr(ctx, 'cancel'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr(ctx, 'delete'),
+                  style: TextStyle(color: dangerOf(ctx)))),
+        ],
+      ),
+    );
+    if (oui != true || !mounted) return;
     final rt = context.read<RealtimeClient>();
     try {
       if (rt.connected) {
@@ -5736,7 +5965,7 @@ class _ChatScreenState extends State<ChatScreen>
     }
     // Le fichier n'est lu (déchiffré ou téléchargé) qu'une fois, quel que
     // soit le nombre de fils chiffrés visés.
-    ({Uint8List octets, String nom, String mime, int? dureeMs})? fichier;
+    FichierEnClair? fichier;
     for (final c in parLAppareil) {
       try {
         await transfererDepuisLAppareil(
@@ -5746,7 +5975,7 @@ class _ChatScreenState extends State<ChatScreen>
           pile: pile,
           chat: chat,
           medias: medias,
-          octetsDuMedia: () async => fichier ??= await _fichierEnClair(m),
+          fichierDuMedia: () async => fichier ??= await _fichierEnClair(m),
         );
       } catch (_) {
         echecs++;
@@ -5783,7 +6012,9 @@ class _ChatScreenState extends State<ChatScreen>
       final dossier = await getTemporaryDirectory();
       final chemin =
           '${dossier.path}/partage_${DateTime.now().millisecondsSinceEpoch}_${f.nom}';
-      await File(chemin).writeAsBytes(f.octets, flush: true);
+      // Copié de fichier à fichier : relire une grosse vidéo en mémoire pour
+      // la réécrire fermait l'application (21/11/2026).
+      await File(f.chemin).copy(chemin);
       final legende = (m.content ?? '').trim();
       await SharePlus.instance.share(ShareParams(
         files: [XFile(chemin, mimeType: f.mime)],
@@ -5817,9 +6048,9 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   /// Le fichier EN CLAIR d'un message, pour le renvoyer d'ici : déchiffré
-  /// (média chiffré, clair en cache ou téléchargé), ou téléchargé.
-  Future<({Uint8List octets, String nom, String mime, int? dureeMs})>
-      _fichierEnClair(Message m) async {
+  /// (média chiffré, clair en cache ou téléchargé), ou téléchargé. Rendu par
+  /// son CHEMIN, jamais lu en entier ici (voir [FichierEnClair]).
+  Future<FichierEnClair> _fichierEnClair(Message m) async {
     final d = m.mediaChiffre;
     if (d != null) {
       final f = await OuvertureMediaChiffre.ouvrir(
@@ -5829,7 +6060,7 @@ class _ChatScreenState extends State<ChatScreen>
         jeton: fournisseurJeton(context),
       );
       return (
-        octets: await f.readAsBytes(),
+        chemin: f.path,
         nom: nomPourEnregistrer(d),
         mime: d.mime,
         dureeMs: d.dureeMs,
@@ -5843,7 +6074,7 @@ class _ChatScreenState extends State<ChatScreen>
         '$_baseUrl${media.url}?token=$_token', 'fwd_${media.id}_$nom');
     if (chemin == null) throw StateError('Téléchargement impossible');
     return (
-      octets: await File(chemin).readAsBytes(),
+      chemin: chemin,
       nom: nom,
       mime: media.mimeType,
       dureeMs: media.durationMs,
@@ -6497,7 +6728,9 @@ class _ChatScreenState extends State<ChatScreen>
                         widget.otherLastSeen;
                     String? sub;
                     if (online) {
-                      sub = "en ligne";
+                      // Traduit (21/11/2026) : « en ligne » restait en français
+                      // sur un téléphone réglé dans une autre langue.
+                      sub = tr(context, 'presence_online');
                     } else if (ls != null) {
                       sub = _lastSeenLabel(ls);
                     } else if (widget.otherStatusMsg?.isNotEmpty == true) {
@@ -6536,10 +6769,18 @@ class _ChatScreenState extends State<ChatScreen>
               icon: const Icon(Icons.search),
               onPressed: _openSearch)
         else ...[
-          IconButton(
-              tooltip: tr(context, 'translated'),
-              icon: const Icon(Icons.translate),
-              onPressed: _openTranslation),
+          // Chez le compte officiel, pas de traduction (21/11/2026, demande du
+          // user) : la loupe prend sa place, comme dans un groupe.
+          if (_officiel)
+            IconButton(
+                tooltip: tr(context, 'search'),
+                icon: const Icon(Icons.search),
+                onPressed: _openSearch)
+          else
+            IconButton(
+                tooltip: tr(context, 'translated'),
+                icon: const Icon(Icons.translate),
+                onPressed: _openTranslation),
           // Le compte officiel ne décroche jamais : pas de bouton d'appel.
           if (!_officiel) ...[
             IconButton(
@@ -6949,7 +7190,9 @@ class _ChatScreenState extends State<ChatScreen>
               name: _nomActif(_peerRecording ? _enregistrent : _ecrivent)),
           // Juste au-dessus du champ : la liste sort du `@` qu'on vient de
           // taper, et doit rester sous les yeux, au-dessus du clavier.
-          if (_officiel)
+          if (_depart != null)
+            _bandeauDepart(_depart!)
+          else if (_officiel)
             _bandeauOfficiel()
           else if (_annonceSansMoi)
             _bandeauAnnonce()
@@ -7789,9 +8032,8 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _ouvreFicheMentionne(MentionMessage mention) =>
       _ouvreFicheMembre(mention.userId, repli: mention.libelle);
 
-  /// La fiche d'un membre du groupe — depuis une @mention ou le nom de
-  /// l'expéditeur (14/11/2026, comme l'application de référence). Moi : mon
-  /// profil, car la fiche propose bloquer et signaler, absurdes sur soi.
+  /// Un membre du groupe — depuis une @mention ou le nom de l'expéditeur :
+  /// la conversation à deux avec lui (05/12/2026). Moi : mon profil.
   ///
   /// ⚠️ JAMAIS `convId` : « Message » sur la fiche doit ouvrir la discussion à
   /// deux avec ce membre, pas revenir au groupe.
@@ -7803,15 +8045,39 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     final nom = _membresCharges[userId] ?? widget.memberNames[userId] ?? repli ?? "";
-    // La MÊME fiche que depuis la discussion à deux (15/11/2026) : voir
-    // `ContactInfoScreen.ouvrirPourMembre`.
-    await ContactInfoScreen.ouvrirPourMembre(
-      context,
-      userId: userId,
-      nom: nom,
-      avatarUrl: _photosMembres[userId],
-      publicNumber: _numerosMembres[userId] ?? "",
-    );
+    /*
+     * 🔁 LA CONVERSATION À DEUX, ET NON PLUS LA FICHE (05/12/2026, demande du
+     * user) : ouvrir un membre depuis un groupe mène au MÊME écran que depuis
+     * la liste des discussions — les messages avec cette personne. Toucher son
+     * nom en haut ouvre ensuite sa fiche, comme partout. `push` et non
+     * `pushReplacement` : le retour ramène au groupe.
+     */
+    final nav = Navigator.of(context);
+    try {
+      final convId = await context.read<ChatRepository>().directAvec(userId);
+      if (!mounted) return;
+      final numero = _numerosMembres[userId];
+      await nav.push(MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          convId: convId,
+          title: nom,
+          avatarUrl: _photosMembres[userId],
+          otherUserId: userId,
+          otherPublicNumber: (numero == null || numero.isEmpty) ? null : numero,
+        ),
+      ));
+    } catch (_) {
+      // La conversation n'a pas pu être ouverte (hors ligne…) : la fiche,
+      // comme avant, plutôt que rien.
+      if (!mounted) return;
+      await ContactInfoScreen.ouvrirPourMembre(
+        context,
+        userId: userId,
+        nom: nom,
+        avatarUrl: _photosMembres[userId],
+        publicNumber: _numerosMembres[userId] ?? "",
+      );
+    }
   }
 
   /// Photo et nom de l'expéditeur, au-dessus de la PREMIÈRE bulle d'une série
@@ -7932,13 +8198,25 @@ class _ChatScreenState extends State<ChatScreen>
     return spans;
   }
 
+  /// Pas de traduction du tout dans un GROUPE ni chez le compte OFFICIEL
+  /// (21/11/2026, demande du user) : ni mention, ni appui, ni traduction
+  /// automatique, ni traduction déjà rangée en cache. Retirer l'appui seul
+  /// avait laissé la traduction automatique sans moyen de la fermer.
+  bool get _sansTraduction => widget.isGroup || _officiel;
+
   Widget _textBubble(Message m, bool mine) {
-    final translated = _translations[m.id];
-    final isTranslating = _translating.contains(m.id);
+    final translated = _sansTraduction ? null : _translations[m.id];
+    final isTranslating = !_sansTraduction && _translating.contains(m.id);
     final onTextColor = _bubbleTextColor(mine);
     final onSubColor = mine ? Colors.white70 : _muted45;
     return GestureDetector(
-      onTap: m.type == 'TEXT' && (m.content ?? '').isNotEmpty
+      // Ni dans un GROUPE ni chez le compte OFFICIEL (21/11/2026, demande du
+      // user) : un appui sur la bulle ne traduit plus — la mention
+      // « Traduire » y a été retirée aussi.
+      onTap: !widget.isGroup &&
+              !_officiel &&
+              m.type == 'TEXT' &&
+              (m.content ?? '').isNotEmpty
           ? () => _translateMessage(m)
           : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -8119,7 +8397,13 @@ class _ChatScreenState extends State<ChatScreen>
               ),
             ),
           ),
-        if (!isTranslating &&
+        // Pas dans un GROUPE ni chez le compte OFFICIEL (21/11/2026, demande
+        // du user) : sous chaque message d'un fil à plusieurs voix, le
+        // pense-bête se répétait de bulle en bulle. L'appui sur la bulle
+        // traduit toujours.
+        if (!widget.isGroup &&
+            !_officiel &&
+            !isTranslating &&
             translated == null &&
             m.type == 'TEXT' &&
             (m.content ?? '').isNotEmpty)
@@ -8170,7 +8454,7 @@ class _ChatScreenState extends State<ChatScreen>
   /// l'utilisateur, avec la confirmation habituelle qui annonce le poids.
   Widget _bandeauLangueManquante() {
     final langue = _langueManquante;
-    if (langue == null || !TraductionAuto.instance.activee) {
+    if (langue == null || !TraductionAuto.instance.activee || _sansTraduction) {
       return const SizedBox.shrink();
     }
     // Un groupe n'a pas UN interlocuteur : plusieurs personnes y écrivent, et
@@ -8337,6 +8621,7 @@ class _ChatScreenState extends State<ChatScreen>
   /// message par message.
   Future<void> _traduitAutomatiquement() async {
     if (!TraductionAuto.instance.activee || !moteurAppareilPresent) return;
+    if (_sansTraduction) return;
     if (_autoEnCours || !mounted) return;
     _autoEnCours = true;
     try {
@@ -8638,6 +8923,30 @@ class _ChatScreenState extends State<ChatScreen>
   // ══════════════════════════════════════════════
   /// À la place de la saisie, dans un fil avec le compte officiel : on dit
   /// pourquoi on ne peut pas écrire, comme les comptes d'entreprise de WhatsApp.
+  /// PLUS MEMBRE (10/12/2026) : à la place du champ, ce qui l'explique.
+  Widget _bandeauDepart(({bool exclu, String? par}) depart) {
+    final texte = !depart.exclu
+        ? tr(context, 'grp_quitte')
+        : depart.par != null
+            ? tr(context, 'grp_retire_par').replaceAll('{name}', depart.par!)
+            : tr(context, 'grp_retire');
+    return SafeArea(
+      top: false,
+      child: Container(
+        width: double.infinity,
+        color: _composerBg,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(Icons.group_off_outlined, size: 18, color: _muted),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(texte, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: _muted)),
+          ),
+        ]),
+      ),
+    );
+  }
+
   /// MODE ANNONCE (01/11/2026) : à la place du champ, ce qui l'explique.
   Widget _bandeauAnnonce() {
     return SafeArea(

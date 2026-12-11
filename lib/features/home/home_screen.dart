@@ -1,3 +1,8 @@
+import '../../core/crash_journal.dart';
+import '../parametres/code_recuperation_unique.dart';
+import '../parametres/veille_sauvegarde.dart';
+import '../chat/preparations_envoi.dart';
+import '../media/media_repository.dart';
 import 'dart:async';
 import '../../l10n/app_localizations.dart';
 
@@ -96,6 +101,8 @@ import '../status/statuts_en_direct.dart';
 // L'aperçu d'une ligne d'un message, commun aux quatre écrans qui en affichent
 // un — voir `apercuMessage`.
 import '../../models/message_payload.dart';
+import '../../widgets/marge_barre_nav.dart';
+import '../demarrage/demarrage_application.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -242,6 +249,8 @@ class _HomeScreenState extends State<HomeScreen> {
       try {
       context.read<RealtimeClient>().connect();
       unawaited(_proposerOuvertureSauvegarde());
+      // Mise à jour et fenêtres de la console (09/12/2026).
+      unawaited(DemarrageApplication.verifier(context, context.read<AuthedApi>()));
       // Les écrans du menu, mis en réserve en arrière-plan : chaque onglet
       // s'ouvrira aussitôt avec sa copie (voir `PrechargementEcrans`).
       PrechargementEcrans.lancer(context);
@@ -279,6 +288,25 @@ class _HomeScreenState extends State<HomeScreen> {
       // tant qu'un point critique manque, voir FiabiliteAppels.
       await FiabiliteAppels.verifierAuDemarrage(context);
       if (!mounted) return;
+      // La dernière fermeture brutale, s'il y en a eu une : montrée une fois,
+      // à partager (voir CrashJournal).
+      await CrashJournal.verifierAuDemarrage(context);
+      if (!mounted) return;
+      // Le code de récupération (28/11/2026) : relié en fond, ou fenêtre unique.
+      await CodeRecuperationUnique.peutEtreProposer(context);
+      if (!mounted) return;
+      // La sauvegarde entre mes appareils : clé demandée, clé à transmettre,
+      // serrure à refaire (27/11/2026).
+      VeilleSauvegarde.instance.brancher(context);
+      // Les envois qui attendaient la fin d'une compression quand
+      // l'application a été fermée repartent (voir PreparationsEnvoi).
+      unawaited(PreparationsEnvoi.instance.brancher(
+        medias: context.read<MediaRepository>(),
+        chat: context.read<ChatRepository>(),
+        rt: context.read<RealtimeClient>(),
+        conn: context.read<ConnectivityService>(),
+        pile: () => mounted ? context.e2ee : null,
+      ));
       await _assureLeSuiviDePosition();
       // Le lien Alanya qui a lancé l'application passe APRÈS les questions
       // ci-dessus, pour la même raison : une question à la fois.
@@ -359,6 +387,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    VeilleSauvegarde.instance.debrancher();
     MissedCalls.instance.removeListener(_onManquesChanges);
     HomeScreen.ongletDemande.removeListener(_ongletDemande);
     LiensEntrants.instance.enAttente.removeListener(_traiterLienEnAttente);
@@ -429,7 +458,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final tabs = [
       const _ConversationsTab(),
-      const _StatusTab(),
+      // `actif` : l'onglet relit le fil quand on revient sur lui. L'`IndexedStack`
+      // garde les onglets VIVANTS — sans ce drapeau, `initState` ne se rejoue
+      // jamais et la liste reste celle de l'ouverture de l'application.
+      _StatusTab(actif: _tab == HomeScreen.ongletStatuts),
       const CallsScreen(),
       const MeetingsScreen(),
       // L agent recoit l ANNUAIRE — ses collegues ET les entreprises, en deux
@@ -450,6 +482,12 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!aQuitte) _allerOnglet(0);
       },
       child: Scaffold(
+      // La barre du bas flotte au-dessus du contenu (20/11/2026, demande du
+      // user) : la liste passe sous ses marges et se voit à côté et en dessous
+      // d'elle, au lieu d'une bande pleine tout autour. La barre elle-même
+      // reste opaque. Les listes reçoivent sa hauteur en marge basse par le
+      // MediaQuery : leur dernier élément reste atteignable.
+      extendBody: true,
       appBar: AppBar(
         // letterSpacing réduit de 4 à 2 : « ALANYA WORK » fait onze
         // caractères, et l'AppBar porte aussi des actions.
@@ -1119,6 +1157,11 @@ class _ConversationsTabState extends State<_ConversationsTab>
       // Une liste a pu être créée ou renommée depuis un autre appareil — ou
       // depuis le carnet, sur celui-ci.
       _chargerListes();
+      // Les anneaux de statut autour des avatars : ils venaient du seul fil
+      // chargé à l'`initState`, et un statut publié ailleurs — sur le web, ou
+      // sur un autre appareil — n'entourait aucun avatar jusqu'au prochain
+      // lancement. Même défaut que l'onglet Statuts, même remède.
+      unawaited(StatutsEnDirect.instance.charger(context.read<StatusRepository>()));
     }
   }
 
@@ -2611,7 +2654,7 @@ class _ConversationsTabState extends State<_ConversationsTab>
                   context: context,
                   builder: (_) => AlertDialog(
                     title: Text(tr(context, 'home_delete_conversation_q')),
-                    content: Text(tr(context, 'action_irreversible')),
+                    content: Text(tr(context, 'suppr_pour_vous_d')),
                     actions: [
                       TextButton(
                           onPressed: () => Navigator.pop(context, false),
@@ -2738,7 +2781,8 @@ class _ConversationsTabState extends State<_ConversationsTab>
       context: context,
       builder: (_) => AlertDialog(
         title: Text(tr(context, 'home_delete_n_q', {'n': '$count'})),
-        content: Text(tr(context, 'action_irreversible')),
+        // Pour moi seul depuis le 27/11/2026 (route du serveur).
+        content: Text(tr(context, 'suppr_pour_vous_d')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -2774,23 +2818,88 @@ const double _tailleVignetteStatut = 57;
 const double _rayonAvatarCercle = 23;
 
 class _StatusTab extends StatefulWidget {
-  const _StatusTab();
+  const _StatusTab({required this.actif});
+
+  /// Vrai quand c'est CET onglet qu'on regarde. Voir [_StatusTabState].
+  final bool actif;
 
   @override
   State<_StatusTab> createState() => _StatusTabState();
 }
 
-class _StatusTabState extends State<_StatusTab> {
+class _StatusTabState extends State<_StatusTab> with WidgetsBindingObserver {
   StatusFeed? _feed;
   bool _error = false;
 
   /// Statuts qui attendent le réseau — voir [_compterAttente].
   int _enAttente = 0;
 
+  /*
+   * 🐛 « LES STATUTS PUBLIÉS SUR LE WEB NE SE VOIENT PAS SUR LE TÉLÉPHONE »
+   * (un testeur, rapporté le 28/11/2026).
+   *
+   * LA CAUSE. Cet onglet ne lisait le fil qu'à son `initState`, et
+   * l'`IndexedStack` du bas garde les onglets VIVANTS : `initState` ne se
+   * rejoue donc jamais de toute la session. Revenir sur l'onglet, ou revenir
+   * dans l'application, ne demandait rien au serveur — et le serveur ne
+   * prévient pas d'un nouveau statut. Un statut publié depuis le web
+   * n'apparaissait qu'après avoir tué et relancé l'application.
+   *
+   * Le web avait la MÊME MALADIE, dans l'autre sens, corrigée le 27/11 : on
+   * reprend ici exactement son remède, pour que les deux se comportent pareil.
+   *
+   *  - on relit en revenant sur l'onglet (`didUpdateWidget`) ;
+   *  - on relit en revenant au premier plan (`resumed`) ;
+   *  - et chaque minute tant que l'onglet est devant.
+   *
+   * ⚠️ LE MINUTEUR NE TOURNE QUE DEVANT. Un onglet caché, ou une application
+   * en arrière-plan, n'interroge plus rien : ce serait de la batterie et des
+   * données pour une liste que personne ne regarde.
+   */
+  Timer? _minuteur;
+
+  /// Entre deux relectures automatiques. La même minute que sur le web.
+  static const Duration _intervalle = Duration(minutes: 1);
+
+  void _reglerMinuteur() {
+    _minuteur?.cancel();
+    _minuteur = null;
+    if (!widget.actif) return;
+    _minuteur = Timer.periodic(_intervalle, (_) {
+      if (mounted) unawaited(_load(silencieux: true));
+    });
+  }
+
+  @override
+  void didUpdateWidget(_StatusTab ancien) {
+    super.didUpdateWidget(ancien);
+    if (ancien.actif == widget.actif) return;
+    // On vient d'arriver sur l'onglet : la liste peut avoir des heures.
+    if (widget.actif) unawaited(_load(silencieux: true));
+    _reglerMinuteur();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      // En arrière-plan, plus une seule requête : ni minuteur, ni relecture.
+      _minuteur?.cancel();
+      _minuteur = null;
+      return;
+    }
+    if (widget.actif) unawaited(_load(silencieux: true));
+    // Un statut a pu partir, ou se mettre en attente, pendant que l'écran
+    // était éteint : la publication se poursuit hors de l'application.
+    unawaited(_compterAttente());
+    _reglerMinuteur();
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _reglerMinuteur();
     // La publication continue APRÈS la fermeture de l'écran de composition, et
     // même après la sortie de l'application : la liste ne peut donc pas se
     // contenter de se recharger au retour de cet écran. Le publieur la prévient.
@@ -2817,6 +2926,8 @@ class _StatusTabState extends State<_StatusTab> {
 
   @override
   void dispose() {
+    _minuteur?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     PublicationStatuts.instance.surPublication = null;
     PublicationStatuts.instance.surAttente = null;
     super.dispose();
@@ -2825,7 +2936,9 @@ class _StatusTabState extends State<_StatusTab> {
   /// Vrai pendant que la version du serveur arrive : la fine barre en haut.
   bool _miseAJour = false;
 
-  Future<void> _load() async {
+  /// [silencieux] : sans la fine barre du haut. Une relecture automatique ne
+  /// doit pas faire clignoter l'écran de quelqu'un qui n'a rien demandé.
+  Future<void> _load({bool silencieux = false}) async {
     final repo = context.read<StatusRepository>();
     // La copie du téléphone d'abord, seulement si rien n'est encore affiché.
     if (_feed == null) {
@@ -2835,7 +2948,7 @@ class _StatusTabState extends State<_StatusTab> {
         StatutsEnDirect.instance.retenirFil(copie);
       }
     }
-    if (mounted) setState(() => _miseAJour = true);
+    if (mounted && !silencieux) setState(() => _miseAJour = true);
     try {
       final feed = await repo.feed();
       if (!mounted) return;
@@ -2849,7 +2962,7 @@ class _StatusTabState extends State<_StatusTab> {
       // Hors ligne avec une copie : on la garde, sans message d'erreur.
       if (mounted) setState(() => _error = _feed == null);
     } finally {
-      if (mounted) setState(() => _miseAJour = false);
+      if (mounted && !silencieux) setState(() => _miseAJour = false);
     }
   }
 
@@ -2975,12 +3088,16 @@ class _StatusTabState extends State<_StatusTab> {
       appBar: AppBar(
         title: Text(tr(context, 'status')),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _menuNouveauStatut,
-        backgroundColor: themed(context,
-            light: AlanyaColors.forest, dark: AlanyaColors.terracottaNuit),
-        tooltip: tr(context, 'status_new'),
-        child: const Icon(Icons.add, color: Colors.white),
+      // Au-dessus de la barre du bas flottante (21/11/2026).
+      floatingActionButton: AuDessusDeLaBarre(
+        marge: margeBasseBarre(context),
+        child: FloatingActionButton(
+          onPressed: _menuNouveauStatut,
+          backgroundColor: themed(context,
+              light: AlanyaColors.forest, dark: AlanyaColors.terracottaNuit),
+          tooltip: tr(context, 'status_new'),
+          child: const Icon(Icons.add, color: Colors.white),
+        ),
       ),
       body: MotifBackground(
         overlayOpacity: 0.92,

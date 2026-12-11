@@ -75,6 +75,9 @@ class StatutsPersistes {
   static Future<void> enregistrer({
     required String id,
     required Uint8List octets,
+    /// Le contenu est ce FICHIER plutôt que [octets] (vide alors) : il est
+    /// recopié de fichier à fichier, jamais chargé (21/11/2026).
+    String? source,
     required String nomFichier,
     required String mimeType,
     int? durationMs,
@@ -89,7 +92,13 @@ class StatutsPersistes {
       final cible = File(chemin);
       // Les octets ne sont écrits qu'une fois : cette méthode est rappelée à
       // chaque tentative ratée.
-      if (!await cible.exists()) await cible.writeAsBytes(octets, flush: true);
+      if (!await cible.exists()) {
+        if (source != null) {
+          await File(source).copy(chemin);
+        } else {
+          await cible.writeAsBytes(octets, flush: true);
+        }
+      }
 
       final db = await _base();
       final date = creeA ?? DateTime.now();
@@ -177,7 +186,7 @@ class StatutsPersistes {
           }
           sortie.add(StatutEnAttente(
             id: id,
-            octets: Uint8List.fromList(await f.readAsBytes()),
+            chemin: f.path,
             nomFichier: meta['nom'] as String,
             mimeType: meta['mime'] as String,
             durationMs: meta['dureeMs'] as int?,
@@ -198,10 +207,16 @@ class StatutsPersistes {
 }
 
 /// Un statut relu du disque, prêt à repartir.
+///
+/// 🐛 CRASH AU RETOUR DU RÉSEAU (21/11/2026) : [StatutsPersistes.charger]
+/// lisait TOUS les fichiers en attente d'un coup, chacun copié une seconde
+/// fois. Trois statuts vidéo suffisaient à faire fermer l'application — et
+/// cela recommençait à chaque retour du réseau. On ne garde plus que le
+/// CHEMIN : le fichier est lu au moment de partir, un seul à la fois.
 class StatutEnAttente {
   const StatutEnAttente({
     required this.id,
-    required this.octets,
+    required this.chemin,
     required this.nomFichier,
     required this.mimeType,
     required this.durationMs,
@@ -211,7 +226,11 @@ class StatutEnAttente {
   });
 
   final String id;
-  final Uint8List octets;
+
+  /// Le fichier rangé sur le disque : il repart de là, en flux, sans être lu
+  /// en mémoire.
+  final String chemin;
+
   final String nomFichier;
   final String mimeType;
   final int? durationMs;

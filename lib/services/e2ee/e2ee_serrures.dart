@@ -20,7 +20,14 @@ import 'package:pointycastle/export.dart';
 import 'mots_recuperation.dart';
 
 /// D'où vient le secret qui ouvre une serrure.
-enum TypeSerrure { trousseau, motdepasse, recuperation }
+/// `contacts` (27/11/2026, chantier 2) : un secret tiré au sort, partagé en 2
+/// sur 3 entre les contacts de récupération. Personne ne le tape.
+///
+/// `code` (28/11/2026) : le CODE DE RÉCUPÉRATION DU COMPTE — celui que montre la
+/// fin de l'inscription, et qui réinitialise aussi le mot de passe. Un seul
+/// code pour tout : décision du user. `recuperation` (les 12 mots) ne se crée
+/// plus, mais celles qui existent s'ouvrent toujours.
+enum TypeSerrure { trousseau, motdepasse, recuperation, contacts, code }
 
 /// Une serrure, telle qu'elle se range sur le serveur.
 class Serrure {
@@ -32,6 +39,7 @@ class Serrure {
     required this.algo,
     required this.parametres,
     this.appareil = '',
+    this.majLe,
   });
 
   final String type;
@@ -45,6 +53,11 @@ class Serrure {
   /// suivent la PERSONNE ; un trousseau appartient à UN APPAREIL. Le serveur
   /// porte cette règle par une contrainte, et la refuse autrement.
   final String appareil;
+
+  /// Dernière pose, datée par le serveur (27/11/2026). Plus ancienne que le
+  /// dernier changement de mot de passe : la serrure « mot de passe » est
+  /// périmée. Nulle pour une serrure qu'on vient de fabriquer. Jamais envoyée.
+  final DateTime? majLe;
 
   Map<String, dynamic> enJson() => {
         'type': type,
@@ -64,6 +77,7 @@ class Serrure {
         algo: j['algo'] as String,
         parametres: j['parametres'] as String,
         appareil: (j['appareil'] as String?) ?? '',
+        majLe: DateTime.tryParse((j['updatedAt'] as String?) ?? ''),
       );
 }
 
@@ -82,6 +96,13 @@ class Serrure {
 ({String algo, Map<String, int> parametres}) reglagePour(TypeSerrure t) {
   switch (t) {
     case TypeSerrure.motdepasse:
+    /*
+     * ⚠️ LE CODE AUSSI (28/11/2026) : 50 bits seulement (10 caractères parmi
+     * 32). Assez contre des essais EN LIGNE, que le serveur plafonne ; pas
+     * contre une copie de la base attaquée hors ligne. Il s'étire donc comme
+     * un mot de passe.
+     */
+    case TypeSerrure.code:
       /*
        * ⚠️ ARGON2ID, ET NON PBKDF2, pour le seul secret qui se devine. PBKDF2 se
        * parallélise sur carte graphique ; Argon2id exige de la MÉMOIRE — 64 Mio
@@ -94,6 +115,7 @@ class Serrure {
       );
     case TypeSerrure.trousseau:
     case TypeSerrure.recuperation:
+    case TypeSerrure.contacts:
       // Un secret TIRÉ AU SORT : 256 bits pour le trousseau, 132 pour la clé de
       // récupération (12 mots parmi 2 048). Une itération suffit — étirer ne
       // protège que ce qui se devine.
@@ -293,6 +315,18 @@ String normaliserCleRecuperation(String saisie) => _sansAccents(
         saisie.trim().toLowerCase())
     .split(RegExp(r'\s+'))
     .join(' ');
+
+/// Remet un code de récupération du compte dans sa forme canonique — la même
+/// que le serveur (`normaliserIdRecuperation`) et le web : majuscules, sans
+/// espaces ni tirets, I et L lus 1, O lu 0 (28/11/2026).
+///
+/// ⚠️ LA SERRURE SE DÉRIVE DE CETTE FORME, JAMAIS DE LA SAISIE : « v9rr4-zfjgm »
+/// et « V9RR4 ZFJGM » ouvrent la même porte.
+String normaliserCodeRecuperation(String saisie) => saisie
+    .toUpperCase()
+    .replaceAll(RegExp(r'[^0-9A-Z]'), '')
+    .replaceAll(RegExp(r'[IL]'), '1')
+    .replaceAll('O', '0');
 
 String _sansAccents(String s) {
   const avec = 'àâäáãéèêëíìîïóòôöõúùûüçñÿ';

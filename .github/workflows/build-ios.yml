@@ -47,7 +47,8 @@ jobs:
       - name: Compilation iOS (release, sans signature)
         run: |
           set -o pipefail
-          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} 2>&1 | tee build-ios.log
+          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} \
+            --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=1.0.${{ github.run_number }} 2>&1 | tee build-ios.log
 
       # Les erreurs deviennent des ANNOTATIONS : lisibles sur la page du
       # flux, et par l'API publique de GitHub sans aucun identifiant.

@@ -15,6 +15,7 @@ import '../auth_repository.dart';
 import '../../../widgets/saisie_pays_numero.dart';
 import 'fin_inscription_screen.dart';
 import 'restauration_screen.dart';
+import '../../../services/e2ee/e2ee_sauvegarde.dart' show retenirCodePourSauvegarde;
 
 /* 🔴 LA LISTE DE PAYS CODÉE EN DUR A ÉTÉ RETIRÉE LE 25/08/2026.
  *
@@ -41,6 +42,7 @@ class SetupScreen extends StatefulWidget {
     required this.setupToken,
     required this.publicNumber,
     this.idRecuperation,
+    this.avecAdresse = false,
   });
   final String setupToken;
   final String publicNumber;
@@ -54,6 +56,9 @@ class SetupScreen extends StatefulWidget {
   /// obtenue. Le montrer plus tôt en faisait une étape à traverser, au milieu
   /// d'un parcours dont l'utilisateur ne voyait pas encore le bout.
   final String? idRecuperation;
+
+  /// Inscription avec adresse : l'écran de fin adapte son texte (28/11/2026).
+  final bool avecAdresse;
 
   @override
   State<SetupScreen> createState() => _SetupScreenState();
@@ -178,6 +183,7 @@ class _SetupScreenState extends State<SetupScreen> {
           builder: (ecran) => FinInscriptionScreen(
             publicNumber: widget.publicNumber,
             idRecuperation: widget.idRecuperation,
+            avecAdresse: widget.avecAdresse,
             // `ecran` et non le `context` de l'écran de profil : c'est la
             // route qu'on vient de pousser qu'il faut refermer.
             onContinuer: () => Navigator.of(ecran).pop(),
@@ -203,6 +209,9 @@ class _SetupScreenState extends State<SetupScreen> {
        * restaurer. Il n'est gardé nulle part.
        */
       final motDePasse = _passwordCtrl.text;
+      // Le même code ouvrira la sauvegarde (28/11/2026) : elle naît avec.
+      final codeNeuf = widget.idRecuperation;
+      if (codeNeuf != null && codeNeuf.isNotEmpty) retenirCodePourSauvegarde(codeNeuf);
       unawaited(Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => RestaurationScreen(motDePasse: motDePasse),

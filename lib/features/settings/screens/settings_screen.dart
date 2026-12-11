@@ -28,6 +28,7 @@ import '../deconnexion.dart';
 import '../dissocier_telephone.dart';
 import '../widgets/preferences_section.dart';
 import 'stockage_screen.dart';
+import '../../comptes/comptes_telephone_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -423,6 +424,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: tr(context, 'set_version', {'v': '1.0.0'}),
             trailing: _chevron(),
             onTap: () => _showAbout(),
+          ),
+          // Les comptes gardés sur ce téléphone : changer, ajouter, dissocier.
+          _settingsTile(
+            icon: Icons.switch_account_outlined,
+            iconColor: _accent,
+            title: tr(context, 'comptes_titre'),
+            subtitle: tr(context, 'comptes_reglage_sub'),
+            trailing: _chevron(),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                  builder: (_) => const ComptesTelephoneScreen(connecte: true)),
+            ),
           ),
           /*
            * Un compte, un téléphone : tant que celui-ci n'est pas dissocié, un

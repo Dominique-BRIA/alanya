@@ -24,7 +24,8 @@ class ThemeController extends ChangeNotifier {
   /// Sans cette mémoire, quelqu'un qui a choisi Noir, bascule en clair puis
   /// revient au sombre se retrouverait en Nuit : son réglage aurait disparu
   /// sans qu'il ait rien demandé.
-  ChoixTheme _dernierSombre = ChoixTheme.nuit;
+  // Noir par défaut (10/12/2026, décision du user) : le sombre de la maison.
+  ChoixTheme _dernierSombre = ChoixTheme.noir;
 
   /// Symétrique du précédent : quelqu'un qui a choisi Blanc doit y revenir,
   /// pas atterrir sur Clair.
@@ -73,12 +74,11 @@ class ThemeController extends ChangeNotifier {
 
   /// Le thème sombre effectivement passé à MaterialApp.
   ///
-  /// En mode Système, c'est **Nuit** qui s'applique quand le téléphone bascule.
-  /// Noir reste un choix explicite : c'est un parti pris visuel fort, il serait
-  /// surprenant de l'imposer à quelqu'un qui a seulement demandé « suis mon
-  /// système ».
+  /// En mode Système, c'est **Noir** qui s'applique quand le téléphone bascule
+  /// (10/12/2026, décision du user : Noir est le sombre par défaut, sur le
+  /// téléphone comme sur le site). Nuit reste un choix explicite.
   ThemeData get themeSombre =>
-      _choix == ChoixTheme.noir ? AlanyaTheme.noir : AlanyaTheme.dark;
+      _choix == ChoixTheme.nuit ? AlanyaTheme.dark : AlanyaTheme.noir;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -172,7 +172,7 @@ class ThemeController extends ChangeNotifier {
       case ChoixTheme.nuit:
         return 'Indigo profond, motif discret';
       case ChoixTheme.noir:
-        return 'Noir intégral, économise la batterie sur écran OLED';
+        return 'Fond noir, motif discret, accent teal';
       case ChoixTheme.systeme:
         return 'Suit le réglage du téléphone';
     }

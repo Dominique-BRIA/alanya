@@ -127,7 +127,13 @@ workflows:
         script: xcode-project use-profiles
       - name: Construction de l'IPA
         script: |
-          flutter build ipa --release --build-number=$((BUILD_NUMBER + 1000)) --export-options-plist=/Users/builder/export_options.plist
+          # Le numéro passe AUSSI à l'application (APP_BUILD), qui l'annonce au
+          # serveur (`ios/<numéro>`) — sans lui, elle dirait 0, pris pour une
+          # version de développement (aligné sur Android, 11/12/2026).
+          N=$((BUILD_NUMBER + 1000))
+          flutter build ipa --release --build-number=$N --build-name="1.0.$N" \
+            --dart-define=APP_BUILD="$N" --dart-define=APP_VERSION="1.0.$N" \
+            --export-options-plist=/Users/builder/export_options.plist
     artifacts:
       - build/ios/ipa/*.ipa
     publishing:

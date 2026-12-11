@@ -158,6 +158,13 @@ class MemoireLangues {
     }
   }
 
+  /// Oublie la mémoire lue : la prochaine lecture relira le téléphone. Après
+  /// la reprise d'un compte gardé (`ComptesTelephone.reprendre`).
+  static void relire() {
+    _cache = null;
+    _cacheFixees = null;
+  }
+
   /// Vide la mémoire — à la déconnexion, avec les autres caches du compte.
   ///
   /// ⚠️ Sans cela, les langues observées sur un compte serviraient d'indice au

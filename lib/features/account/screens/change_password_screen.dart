@@ -6,6 +6,9 @@ import '../../../core/api_client.dart';
 import '../../../core/app_snackbar.dart';
 import '../../../theme/alanya_theme.dart';
 import '../../../widgets/back_app_bar.dart';
+import '../../../core/device_registry.dart';
+import '../../../core/realtime_client.dart';
+import '../../../core/token_storage.dart';
 import '../account_repository.dart';
 import '../../../l10n/app_localizations.dart';
 
@@ -24,7 +27,30 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   bool _obscureCurrent = true;
   bool _obscureNew = true;
   bool _submitting = false;
+  bool _deconnecterAutres = false;
+  /*
+   * 🔴 LA CASE SE BLOQUE QUAND L'ARCHIVE EST FERMÉE ICI (27/11/2026). Les
+   * autres appareils gardent peut-être la seule copie de la clé : les
+   * déconnecter pourrait vider leur coffre, et l'historique serait perdu.
+   */
+  bool _deconnecterBloque = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final sauvegarde = context.e2ee?.sauvegarde;
+      if (sauvegarde == null || sauvegarde.estOuverte) return;
+      final bloque = await sauvegarde.aUneArchive();
+      if (mounted && bloque) {
+        setState(() {
+          _deconnecterBloque = true;
+          _deconnecterAutres = false;
+        });
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -57,7 +83,34 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       _error = null;
     });
     try {
-      await context.read<AccountRepository>().changePassword(current, next);
+      final deconnecter = _deconnecterAutres && !_deconnecterBloque;
+      final realtime = context.read<RealtimeClient>();
+      final depot = context.read<AccountRepository>();
+      // Pris avant toute attente : le contexte ne se relit plus ensuite.
+      final pile = context.e2ee;
+      final sauvegarde = pile?.sauvegarde;
+      /*
+       * 🔴 COUCHE A (27/11/2026) : la serrure du nouveau mot de passe est
+       * fabriquée AVANT, et part dans la même requête. Le serveur écrit les
+       * deux ensemble ; il n'y a plus rien à faire suivre après coup.
+       */
+      final serrure = pile == null
+          ? null
+          : await pile.sauvegarde.preparerSerrureMotDePasse(current, next, pile.compteId);
+      final reponse = await depot.changePassword(
+            current,
+            next,
+            deconnecterAutres: deconnecter,
+            appareilCourant: await DeviceRegistry.instance.deviceId(),
+            jetonCourant: deconnecter ? await TokenStorage().refreshToken : null,
+            serrure: serrure?.enJson(),
+          );
+      final revoques = reponse.revoques;
+      // Les sockets des appareils révoqués se ferment tout de suite : sans
+      // cette annonce, ils garderaient le temps réel jusqu'à 15 minutes.
+      for (final id in revoques) {
+        realtime.sendSessionRevoked(id);
+      }
 
       /*
        * 🐛 LA SAUVEGARDE DOIT SUIVRE, SINON ELLE CASSE EN SILENCE. Sa serrure
@@ -71,8 +124,32 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
        *
        * ⚠️ RIEN N'EST RECHIFFRÉ : on ré-enveloppe 32 octets.
        */
-      if (context.mounted) {
-        await context.e2ee?.sauvegarde.suivreChangementMotDePasse(next);
+      // Serveur d'avant la couche A, ou serrure impossible à fabriquer ici.
+      final suivi = reponse.serrurePosee ||
+          (await sauvegarde?.suivreChangementMotDePasse(next) ?? true);
+      if (!mounted) return;
+      /*
+       * 🔴 UN ÉCHEC SE DIT (27/11/2026). Il passait sous silence, et l'on
+       * découvrait l'archive fermée au changement d'appareil. Seulement s'il y
+       * a une archive : sans elle, il n'y avait rien à faire suivre. La
+       * prochaine connexion sur cet appareil la répare.
+       */
+      if (!suivi && sauvegarde != null && await sauvegarde.aUneArchive()) {
+        // Les appareils qui ont la clé affichent le bandeau de la couche B.
+        realtime.sendSignalSauvegarde('serrure_perimee');
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            content: Text(tr(ctx, 'arch_suivi_echoue')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
       }
       if (!mounted) return;
       showAppSnackBar(tr(context, 'password_changed'));
@@ -130,7 +207,23 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                         dark: AlanyaColors.erreurNuit),
                     fontSize: 13)),
           ],
-          const SizedBox(height: 28),
+          const SizedBox(height: 16),
+          // « Déconnecter mes autres appareils » (27/11/2026) : facultatif,
+          // cet appareil reste connecté.
+          CheckboxListTile(
+            value: _deconnecterAutres,
+            onChanged: _submitting || _deconnecterBloque
+                ? null
+                : (v) => setState(() => _deconnecterAutres = v ?? false),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(tr(context, 'arch_deconnecter_autres')),
+            subtitle: Text(tr(
+              context,
+              _deconnecterBloque ? 'arch_deconnecter_bloque' : 'arch_deconnecter_autres_d',
+            )),
+          ),
+          const SizedBox(height: 20),
           ElevatedButton(
             onPressed: _submitting ? null : _submit,
             child: _submitting

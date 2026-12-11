@@ -242,6 +242,7 @@ class E2eeFil {
     if (pairId == null) {
       return groupe.envoyer(convId: convId, texte: texte, type: type, replyToId: replyToId);
     }
+    _prechargerMesAppareils();
     var appareils = await _service.ouvrirSessions(pairId);
 
     if (appareils.isEmpty) {
@@ -263,6 +264,8 @@ class E2eeFil {
      * rattacher serait orpheline ; un message sans enveloppe s'afficherait vide
      * chez le destinataire.
      */
+    // Mes autres appareils s'ouvrent PENDANT que la ligne se crée.
+    final miens = _mesAutresAppareils();
     final message = await _api('POST', '/api/conversations/$convId/messages', {
       'type': type,
       'chiffre': true,
@@ -285,7 +288,8 @@ class E2eeFil {
      */
     final enveloppes =
         await _enveloppesPour(pairId, appareils,
-            ecrireCharge(messageId, texte, null, replyToId, type == 'TEXT' ? null : type));
+            ecrireCharge(messageId, texte, null, replyToId, type == 'TEXT' ? null : type),
+            miens: miens);
 
     await _api('POST', '/api/e2ee/enveloppes', {
       'convId': convId,
@@ -339,11 +343,42 @@ class E2eeFil {
     return DateTime.tryParse('${r['editedAt']}');
   }
 
+  /*
+   * ⚡ DEUX ATTENTES DE MOINS PAR MESSAGE (21/11/2026, accord du user).
+   *
+   * La liste de MES appareils était demandée seulement après la ligne du
+   * message et le chiffrement pour le correspondant : un aller-retour de plus,
+   * en file. Elle part désormais dès le début ([_prechargerMesAppareils]), en
+   * même temps que celle du correspondant, et les sessions vers mes appareils
+   * s'ouvrent pendant que la ligne se crée ([_mesAutresAppareils]).
+   *
+   * ⚠️ RIEN NE CHANGE DE CE QUI EST CHIFFRÉ NI POUR QUI : mêmes appareils,
+   * mêmes sessions, mêmes enveloppes, dans le même ordre.
+   */
+  void _prechargerMesAppareils() {
+    final moi = monCompte;
+    if (moi != null) _service.prechargerAppareils(moi);
+  }
+
+  /// Les sessions vers MES autres appareils ; vide si rien n'est joignable —
+  /// un échec ici n'empêche jamais l'envoi au correspondant.
+  Future<List<int>> _mesAutresAppareils() async {
+    final moi = monCompte;
+    if (moi == null) return const [];
+    try {
+      return await _service.ouvrirSessions(moi, exclure: await _monDeviceId());
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _enveloppesPour(
     String pairId,
     List<int> appareils,
-    String clair,
-  ) async {
+    String clair, {
+    /// Mes autres appareils, déjà en cours d'ouverture ; sinon ouverts ici.
+    Future<List<int>>? miens,
+  }) async {
     final enveloppes = <Map<String, dynamic>>[];
     for (final deviceId in appareils) {
       final e = await _service.chiffrer(pairId, deviceId, clair);
@@ -374,9 +409,8 @@ class E2eeFil {
     final moi = monCompte;
     if (moi != null && moi != pairId) {
       try {
-        final miens =
-            await _service.ouvrirSessions(moi, exclure: await _monDeviceId());
-        for (final deviceId in miens) {
+        final mesAppareils = await (miens ?? _mesAutresAppareils());
+        for (final deviceId in mesAppareils) {
           final e = await _service.chiffrer(moi, deviceId, clair);
           enveloppes.add({
             'destinataireId': moi,
@@ -420,10 +454,12 @@ class E2eeFil {
         vueUnique: vueUnique,
       );
     }
+    _prechargerMesAppareils();
     final appareils = await _service.ouvrirSessions(pairId);
     if (appareils.isEmpty) {
       throw const E2eeImpossible('Aucun appareil chiffré chez ce correspondant.');
     }
+    final miens = _mesAutresAppareils();
     final message = await _api('POST', '/api/conversations/$convId/messages', {
       'type': typeMessagePour(media),
       'chiffre': true,
@@ -433,8 +469,9 @@ class E2eeFil {
       if (statutCite != null) 'statutCite': statutCite,
     });
     final messageId = message['id'] as String;
-    final enveloppes =
-        await _enveloppesPour(pairId, appareils, ecrireCharge(messageId, legende, media, replyToId));
+    final enveloppes = await _enveloppesPour(
+        pairId, appareils, ecrireCharge(messageId, legende, media, replyToId),
+        miens: miens);
     await _api('POST', '/api/e2ee/enveloppes', {
       'convId': convId,
       'deviceId': await _monDeviceId(),
@@ -733,6 +770,13 @@ class E2eeFil {
   Future<EtatChiffrement> etatComplet(String convId) async {
     final r = await _api('GET', '/api/conversations/$convId/e2ee', null);
     noteEtat(convId, r['e2eeActif'] == true);
+    // ⚠️ SEULEMENT POUR UN GROUPE DÉJÀ CHIFFRÉ : en clair, le serveur rend
+    // toujours `format2: false`. Retenu, ce « non » survivrait cinq minutes au
+    // chiffrement automatique qui suit, et les premiers messages partiraient à
+    // l'ancien format (recette du 10/12/2026).
+    if (r['groupe'] == true && r['e2eeActif'] == true) {
+      groupe.noteFormat(convId, r['format2'] == true);
+    }
     return EtatChiffrement(
       actif: estChiffree(convId),
       // ⚠️ ABSENT D'UN SERVEUR PLUS ANCIEN : on chiffre, parce que le défaut
@@ -782,14 +826,14 @@ class EtatChiffrement {
 
   /// Faut-il activer maintenant, sans rien demander à personne ?
   ///
-  /// 🔁 PLUS DE GROUPE (11/11/2026, lot 1 du chiffrement des groupes v2). Un
-  /// groupe basculait en chiffré dès qu'un administrateur l'ouvrait, pour tout
-  /// le monde et sans retour : les membres dont l'appareil n'avait pas suivi
-  /// perdaient l'accès. L'activation automatique des groupes reviendra au
-  /// lot 5, quand tous les membres auront une clé de COMPTE. Les groupes déjà
-  /// chiffrés le restent ; le tête-à-tête ne change pas.
+  /// 🔁 LES GROUPES AUSSI (décision du user, 10/12/2026 : « le chiffrement
+  /// est une promesse qu'on a faite »). Le lot 1 du 11/11 les avait retirés ;
+  /// ils reviennent, aux mêmes conditions que sur le site : c'est le SERVEUR
+  /// qui dit `activable` (chaque membre a des clés) et `jePeuxActiver`
+  /// (administrateur). Un simple membre n'active rien ; un groupe dont un
+  /// membre n'a pas de clés reste en clair et réessaie à l'ouverture suivante.
   bool get aActiverSilencieusement =>
-      !actif && chiffrementActif && activable && !groupe;
+      !actif && chiffrementActif && activable && (!groupe || jePeuxActiver);
 }
 
 /// Le chiffrement n'a pas pu se faire — et on ne retombe pas en clair.

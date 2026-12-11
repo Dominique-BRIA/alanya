@@ -5,6 +5,7 @@ import '../../../models/message.dart';
 import '../../../theme/alanya_theme.dart';
 import '../../account/screens/profile_screen.dart';
 import '../../home/home_screen.dart';
+import '../../parametres/screens/sauvegarde_chiffree_screen.dart';
 import '../../settings/screens/settings_screen.dart';
 
 /// LA BULLE À BOUTONS d'un message officiel (24/10/2026).
@@ -30,7 +31,7 @@ class BulleBoutons extends StatelessWidget {
   /// Un lien ne s'ouvre qu'en `http(s)` : le serveur ne pose que ce que la
   /// console a saisi, mais une adresse d'un autre schéma n'a rien à faire ici.
   /// Les écrans sont ceux que propose la console d'Alanya2026 : `profile`,
-  /// `statuses`, `help` — l'aide n'ayant pas d'écran chez nous, elle ouvre les
+  /// `statuses`, `help`, `recuperation` — l'aide n'ayant pas d'écran chez nous, elle ouvre les
   /// Paramètres.
   static Future<void> ouvrir(BuildContext context, BoutonMessage b) async {
     if (b.estLien) {
@@ -54,6 +55,12 @@ class BulleBoutons extends StatelessWidget {
         await Navigator.of(
           context,
         ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+      case 'recuperation':
+        // Les contacts de récupération (07/12/2026) : ils vivent dans l'écran
+        // de la sauvegarde chiffrée, qui les montre une fois celle-ci active.
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const SauvegardeChiffreeScreen()),
+        );
       default:
         break;
     }

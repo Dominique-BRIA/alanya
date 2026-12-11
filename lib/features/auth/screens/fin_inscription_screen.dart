@@ -39,7 +39,12 @@ class FinInscriptionScreen extends StatefulWidget {
     required this.publicNumber,
     required this.onContinuer,
     this.idRecuperation,
+    this.avecAdresse = false,
   });
+
+  /// Inscription AVEC adresse (28/11/2026) : l'adresse reprend le compte, le
+  /// code sert surtout aux messages — le texte le dit autrement.
+  final bool avecAdresse;
 
   final String publicNumber;
 
@@ -163,7 +168,7 @@ class _FinInscriptionScreenState extends State<FinInscriptionScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    tr(context, 'recovery_id_body'),
+                    tr(context, widget.avecAdresse ? 'recovery_id_body_adresse' : 'recovery_id_body'),
                     style: TextStyle(color: muted, fontSize: 13.5, height: 1.45),
                   ),
                   const SizedBox(height: 14),

@@ -72,6 +72,7 @@ Future<void> dissocierCeTelephone(BuildContext context) async {
   if (ok != true || !context.mounted) return;
 
   final auth = context.read<AuthController>();
+  final nav = Navigator.of(context, rootNavigator: true);
   final realtime = context.read<RealtimeClient>();
   final pile = context.e2ee;
   final message = tr(context, 'dissoc_done');
@@ -100,5 +101,7 @@ Future<void> dissocierCeTelephone(BuildContext context) async {
   }
 
   auth.messageDeconnexion = message;
-  await auth.logout();
+  // Le compte QUITTE ce téléphone : effacé, et retiré de la liste des comptes.
+  nav.popUntil((r) => r.isFirst);
+  await auth.logout(garder: false);
 }

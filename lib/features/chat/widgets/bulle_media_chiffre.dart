@@ -1,7 +1,7 @@
+import '../../../core/decodage_image.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
@@ -10,8 +10,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:video_player/video_player.dart';
+import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../../../core/authed_api.dart';
+import '../../../core/media_cache.dart';
 import '../../../core/media_helper.dart';
 import '../../../core/telechargement_auto.dart';
 import '../../settings/export_medias_repository.dart' show tailleLisible;
@@ -36,6 +38,45 @@ import '../../../services/e2ee/e2ee_media_ouverture.dart';
 /// toucher.
 ///
 /// ⚠️ UN FICHIER ALTÉRÉ LE DIT, au lieu d'afficher une image cassée.
+/// LA MINIATURE D'UNE VIDÉO ARRIVÉE SANS APERÇU (21/11/2026).
+///
+/// 🐛 « L'AFFICHAGE BIZARRE DANS LA CONVERSATION » (user) : une vidéo envoyée
+/// sans aperçu — il était jeté quand il dépassait le plafond de l'enveloppe —
+/// restait un rectangle vide des deux côtés, alors qu'elle se lisait. Dès que
+/// son clair est sur CET appareil (l'expéditeur le garde ; le destinataire
+/// l'a après une première lecture), on en tire la première image.
+///
+/// ⚠️ RIEN NE QUITTE L'APPAREIL : l'image est rangée dans le cache local, à
+/// côté du clair qui y est déjà. Jamais pour un document sensible.
+///
+/// ⚠️ MÉMOIRE : une petite image (~30 Ko), gardée pour au plus 60 vidéos.
+final Map<String, Uint8List?> _apercusLocaux = {};
+
+Future<Uint8List?> apercuLocalVideo(DescripteurMedia d, File clair) async {
+  if (_apercusLocaux.containsKey(d.id)) return _apercusLocaux[d.id];
+  final cle = 'apercu-local-${d.id}';
+  Uint8List? image;
+  try {
+    final garde = await MediaCache.get(cle, 'jpg');
+    if (garde != null) {
+      image = await File(garde).readAsBytes();
+    } else {
+      image = await VideoThumbnail.thumbnailData(
+        video: clair.path,
+        imageFormat: ImageFormat.JPEG,
+        maxWidth: 320,
+        quality: 60,
+      );
+      if (image != null) await MediaCache.put(cle, 'jpg', image);
+    }
+  } catch (_) {
+    image = null;
+  }
+  if (_apercusLocaux.length >= 60) _apercusLocaux.remove(_apercusLocaux.keys.first);
+  _apercusLocaux[d.id] = image;
+  return image;
+}
+
 class BulleMediaChiffre extends StatefulWidget {
   const BulleMediaChiffre({
     super.key,
@@ -75,6 +116,19 @@ enum _Etat { attente, chargement, pret, altere, echec }
 class _BulleMediaChiffreState extends State<BulleMediaChiffre> {
   _Etat _etat = _Etat.attente;
   File? _fichier;
+
+  /// La première image tirée du clair, pour une vidéo arrivée sans aperçu.
+  Uint8List? _apercuLocal;
+
+  /// Vidéo sans aperçu, clair présent : on fabrique la miniature ici.
+  void _apercuLocalSiBesoin() {
+    final f = _fichier;
+    if (!_video || d.apercu != null || d.sensible || f == null) return;
+    if (_apercuLocal != null) return;
+    unawaited(apercuLocalVideo(d, f).then((image) {
+      if (image != null && mounted) setState(() => _apercuLocal = image);
+    }));
+  }
 
   DescripteurMedia get d => widget.descripteur;
   bool get _image => d.mime.startsWith('image/');
@@ -158,6 +212,7 @@ class _BulleMediaChiffreState extends State<BulleMediaChiffre> {
       _etat = _Etat.pret;
       _retenu = false;
     });
+    _apercuLocalSiBesoin();
     return true;
   }
 
@@ -179,6 +234,7 @@ class _BulleMediaChiffreState extends State<BulleMediaChiffre> {
         _fichier = f;
         _etat = _Etat.pret;
       });
+      _apercuLocalSiBesoin();
       return f;
     } on FichierInvalide {
       if (mounted) setState(() => _etat = _Etat.altere);
@@ -230,7 +286,7 @@ class _BulleMediaChiffreState extends State<BulleMediaChiffre> {
   }
 
   Widget _visuel(BuildContext context) {
-    final apercu = _apercu;
+    final apercu = _apercu ?? _apercuLocal;
     return GestureDetector(
       onLongPress: widget.onLongPress,
       onTap: () async {
@@ -272,7 +328,12 @@ class _BulleMediaChiffreState extends State<BulleMediaChiffre> {
                 else
                   Container(color: Colors.black12),
                 if (_image && _fichier != null)
-                  Image.file(_fichier!, fit: BoxFit.cover),
+                  // Décodée à la taille de la bulle, pas à celle de la photo (21/11/2026) :
+                  // une photo en « Meilleure qualité » décodée en entier coûte
+                  // près de 50 Mo, et une discussion pleine de photos finissait
+                  // par faire fermer l'application sur un téléphone modeste.
+                  Image.file(_fichier!,
+                      fit: BoxFit.cover, cacheWidth: largeurDecodageBulle(context)),
                 if (_retenu && _etat != _Etat.chargement)
                   Center(child: BoutonTelechargerMedia(taille: d.taille)),
                 if (_etat == _Etat.chargement)
@@ -527,39 +588,10 @@ class MediaChiffreIndisponible extends StatelessWidget {
   final Color couleur;
 
   @override
-  Widget build(BuildContext context) {
-    // Mêmes bornes que `.mc-visuel` côté web : la bulle ne change pas de
-    // largeur selon qu'on a la clé ou non.
-    final largeur = math.min(260.0, MediaQuery.sizeOf(context).width * 0.7);
-    return Container(
-      width: largeur,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-      decoration: BoxDecoration(
-        color: couleur.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.no_encryption_outlined,
-              size: 26, color: couleur.withValues(alpha: 0.75)),
-          const SizedBox(height: 8),
-          // Le filet du milieu — ce que le professeur disait avoir vu disparaître.
-          Container(
-            width: 44,
-            height: 1,
-            color: couleur.withValues(alpha: 0.25),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            tr(context, 'e2ee_media_indisponible'),
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, height: 1.35, color: couleur),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Text(
+    tr(context, 'e2ee_media_indisponible'),
+    style: TextStyle(fontStyle: FontStyle.italic, fontSize: 13, color: couleur),
+  );
 }
 
 class _ImagePleinEcran extends StatelessWidget {
@@ -778,7 +810,9 @@ class _TuileMediaChiffreState extends State<TuileMediaChiffre> {
           )
         else
           Container(color: Colors.black12),
-        if (_fichier != null && _image) Image.file(_fichier!, fit: BoxFit.cover),
+        if (_fichier != null && _image)
+          Image.file(_fichier!,
+              fit: BoxFit.cover, cacheWidth: largeurDecodageBulle(context)),
         if (_retenu && !_charge)
           Center(child: BoutonTelechargerMedia(taille: d.taille, compact: true)),
         if (_charge)
@@ -827,11 +861,31 @@ class EnvoiChiffreEnCours extends StatelessWidget {
     required this.mime,
     required this.progression,
     this.preparation,
+    this.libellePreparation,
+    this.attenteReseau = false,
+    this.erreur,
+    this.onReessayer,
+    this.onSupprimer,
     this.enPause,
     this.onPause,
     this.onReprendre,
     this.onAnnuler,
   });
+
+  /// Ce que dit la bulle avant le téléversement : « Chiffrement en cours… »
+  /// par défaut, « Compression… » quand une vidéo se compresse encore
+  /// (21/11/2026).
+  final String? libellePreparation;
+
+  /// L'envoi attend le réseau et repartira seul (21/11/2026) : une horloge,
+  /// pas une croix — rien n'est perdu.
+  final bool attenteReseau;
+
+  /// L'envoi a échoué : non nul, la bulle le dit et propose [onReessayer] et
+  /// [onSupprimer] (21/11/2026). Vide : le message générique.
+  final String? erreur;
+  final VoidCallback? onReessayer;
+  final VoidCallback? onSupprimer;
 
   /// Pause, reprise et annulation d'un envoi en morceaux (29/10/2026). Nuls
   /// tant que l'envoi n'est pas confié à Android (préparation) : pas de bouton.
@@ -884,7 +938,18 @@ class EnvoiChiffreEnCours extends StatelessWidget {
           Center(
             child: ListenableBuilder(
               listenable: Listenable.merge([progression, preparation, enPause]),
-              builder: (context, _) => enPause?.value == true
+              builder: (context, _) => onReessayer != null
+                  ? _echec(context)
+                  : attenteReseau
+                  ? Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.schedule, size: 40, color: Colors.white),
+                      const SizedBox(height: 4),
+                      Text(tr(context, 'waiting_for_connection'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 12)),
+                    ])
+                  : enPause?.value == true
                   ? Column(mainAxisSize: MainAxisSize.min, children: [
                       const Icon(Icons.pause_circle_outline,
                           size: 40, color: Colors.white),
@@ -930,6 +995,41 @@ class EnvoiChiffreEnCours extends StatelessWidget {
     );
   }
 
+  /// Un envoi échoué : la raison, puis « Réessayer » et « Supprimer ».
+  Widget _echec(BuildContext context) {
+    final texte = (erreur ?? '').trim().isEmpty
+        ? tr(context, 'send_failed_media')
+        : erreur!;
+    Widget bouton(IconData icone, String libelle, VoidCallback? surAppui) =>
+        TextButton.icon(
+          onPressed: surAppui,
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            visualDensity: VisualDensity.compact,
+          ),
+          icon: Icon(icone, size: 18),
+          label: Text(libelle, style: const TextStyle(fontSize: 12)),
+        );
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(Icons.error_outline, size: 34, color: Colors.white),
+      const SizedBox(height: 4),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Text(texte,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white, fontSize: 12)),
+      ),
+      const SizedBox(height: 4),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        bouton(Icons.refresh, tr(context, 'retry'), onReessayer),
+        bouton(Icons.delete_outline, tr(context, 'delete'), onSupprimer),
+      ]),
+    ]);
+  }
+
   /// L'anneau, son pourcentage, et l'étape en cours sous lui : « Chiffrement
   /// en cours… » pendant le chiffrement, « Envoi » pendant le téléversement.
   ///
@@ -969,7 +1069,10 @@ class EnvoiChiffreEnCours extends StatelessWidget {
         ]),
       ),
       const SizedBox(height: 6),
-      Text(tr(context, enEnvoi ? 'sending' : 'envoi_preparation'),
+      Text(
+          enEnvoi
+              ? tr(context, 'sending')
+              : (libellePreparation ?? tr(context, 'envoi_preparation')),
           style: const TextStyle(color: Colors.white, fontSize: 11)),
     ]);
   }
@@ -979,6 +1082,16 @@ class EnvoiChiffreEnCours extends StatelessWidget {
 /// La roue d'une ouverture en cours, avec son POURCENTAGE (27/10/2026) : elle
 /// suit `OuvertureMediaChiffre.avancement`, qui vit hors de la bulle. Sans
 /// avancement connu (déchiffrement), elle tourne simplement.
+///
+/// 🔴 ET SON BOUTON DE PAUSE (25/11/2026, demande du user : « on doit pouvoir
+/// mettre pause à un envoi ou même à un téléchargement »). Il est AU CENTRE de
+/// la roue : c'est la seule place disponible sur une tuile, et c'est là que le
+/// doigt va naturellement.
+///
+/// ⚠️ PAS DE BOUTON SUR UNE PETITE ROUE. Dans une tuile de grille, la roue
+/// mesure une vingtaine de pixels : l'icône y serait illisible et le toucher
+/// raterait une fois sur deux. En dessous de [coteMiniPause], la roue reste ce
+/// qu'elle était.
 class AvancementOuverture extends StatelessWidget {
   const AvancementOuverture({
     super.key,
@@ -988,6 +1101,9 @@ class AvancementOuverture extends StatelessWidget {
     this.couleur,
   });
 
+  /// En dessous, pas de bouton : la roue est trop petite pour être touchée.
+  static const coteMiniPause = 34.0;
+
   final String mediaId;
   final double cote;
   final double epaisseur;
@@ -996,27 +1112,73 @@ class AvancementOuverture extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final suivi = OuvertureMediaChiffre.avancement(mediaId);
-    Widget roue(double? v) => Column(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(
-            width: cote,
-            height: cote,
-            child: CircularProgressIndicator(
-              value: v == null || v <= 0 ? null : v,
+    final pause = OuvertureMediaChiffre.pauseDe(mediaId);
+    final avecBouton = pause != null && cote >= coteMiniPause;
+
+    Widget roue(double? v, bool enPause) {
+      /*
+       * ⚠️ EN PAUSE, LA ROUE SE FIGE À SA VALEUR. Une roue qui continue de
+       * tourner après le toucher ferait croire que la pause n'a pas pris —
+       * alors qu'elle a bel et bien coupé les octets.
+       */
+      final valeur = enPause ? (v ?? 0) : (v == null || v <= 0 ? null : v);
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+          width: cote,
+          height: cote,
+          child: Stack(alignment: Alignment.center, children: [
+            CircularProgressIndicator(
+              value: valeur,
               strokeWidth: epaisseur,
               color: couleur,
             ),
-          ),
-          if (v != null && v > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
+            if (avecBouton)
+              Semantics(
+                button: true,
+                label: tr(context, enPause ? 'dl_reprendre' : 'dl_pause'),
+                child: GestureDetector(
+                  // `opaque` : tout le disque intérieur répond, pas seulement
+                  // les traits de l'icône.
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => OuvertureMediaChiffre.basculerPause(mediaId),
+                  child: SizedBox(
+                    width: cote,
+                    height: cote,
+                    child: Center(
+                      child: Icon(
+                        enPause ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                        size: cote * 0.46,
+                        color: couleur,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+        if (v != null && v > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Opacity(
+              // Le chiffre pâlit quand il ne bouge plus : l'arrêt se voit sans
+              // avoir à lire quoi que ce soit.
+              opacity: enPause ? 0.6 : 1,
               child: Text('${(v * 100).round()} %',
                   style: TextStyle(fontSize: 10, color: couleur)),
             ),
-        ]);
-    if (suivi == null) return roue(null);
+          ),
+      ]);
+    }
+
+    if (suivi == null) return roue(null, false);
     return ValueListenableBuilder<double?>(
       valueListenable: suivi,
-      builder: (_, v, __) => roue(v),
+      builder: (_, v, __) => pause == null
+          ? roue(v, false)
+          : ValueListenableBuilder<bool>(
+              valueListenable: pause,
+              builder: (_, enPause, __) => roue(v, enPause),
+            ),
     );
   }
 }

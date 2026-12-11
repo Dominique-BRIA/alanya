@@ -81,11 +81,39 @@ class AccountRepository {
 
   /// Change le mot de passe de l'utilisateur connecté (vérifie l'actuel).
   /// Lève ApiException avec un message lisible en cas d'échec.
-  Future<void> changePassword(String currentPassword, String newPassword) async {
-    await _api.post("/api/account/password", {
+  ///
+  /// [deconnecterAutres] (27/11/2026) : le serveur révoque toutes les sessions
+  /// du compte sauf celles de [appareilCourant], cet appareil.
+  ///
+  /// [jetonCourant] : le jeton de rafraîchissement de cette session, pour que
+  /// le serveur la garde même sans appareil connu. Rend les appareils révoqués,
+  /// à annoncer au temps réel.
+  ///
+  /// [serrure] (couche A) : la serrure « mot de passe » du nouveau, écrite par
+  /// le serveur dans la même transaction. `serrurePosee` le confirme.
+  Future<({List<String> revoques, bool serrurePosee})> changePassword(
+    String currentPassword,
+    String newPassword, {
+    bool deconnecterAutres = false,
+    String? appareilCourant,
+    String? jetonCourant,
+    Map<String, dynamic>? serrure,
+  }) async {
+    final r = await _api.post("/api/account/password", {
       "currentPassword": currentPassword,
       "newPassword": newPassword,
+      if (serrure != null) "serrure": serrure,
+      if (deconnecterAutres && appareilCourant != null) ...{
+        "deconnecterAutres": true,
+        "appareilCourant": appareilCourant,
+        if (jetonCourant != null) "jetonCourant": jetonCourant,
+      },
     });
+    final liste = r["appareilsRevoques"];
+    return (
+      revoques: liste is List ? liste.whereType<String>().toList() : const <String>[],
+      serrurePosee: r["serrurePosee"] == true,
+    );
   }
 
   /// Supprime définitivement le compte (vérifie le mot de passe).

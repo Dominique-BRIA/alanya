@@ -738,6 +738,36 @@ class CoffreE2ee implements SignalProtocolStore {
   Future<void> rangerMaitresse(Uint8List cle) =>
       _ecrire('archive.maitresse', base64.encode(cle));
 
+  /*
+   * 🔴 LA CLÉ TEMPORAIRE D'UNE DEMANDE DE CLÉ (11/12/2026).
+   *
+   * 🐛 « UN APPAREIL DEMANDE VOS ANCIENS MESSAGES » REVENAIT CHAQUE JOUR sur le
+   * site (user, 11/12/2026 ; en production, le même téléphone a demandé les
+   * 09, 10 et 11/12, servi deux fois, jamais livré). La clé privée éphémère ne
+   * vivait qu'en mémoire : le site servait pendant que le téléphone dormait,
+   * Android avait fermé l'application, et la boîte arrivée ne s'ouvrait plus.
+   * Douze heures plus tard, le téléphone redemandait.
+   *
+   * Rangée ici, par la file du coffre comme tout le reste (le défaut « Failed
+   * to unwrap key » venait d'accès hors de la file), elle survit à la
+   * fermeture ; effacée dès que la demande est close.
+   */
+  Future<void> rangerDemandeCle(String id, Uint8List priv) =>
+      _ecrire('demande.cle', jsonEncode({'id': id, 'priv': base64.encode(priv)}));
+
+  Future<({String id, Uint8List priv})?> lireDemandeCle() async {
+    final brut = await _lire('demande.cle');
+    if (brut == null) return null;
+    try {
+      final m = jsonDecode(brut) as Map<String, dynamic>;
+      return (id: m['id'] as String, priv: Uint8List.fromList(base64.decode(m['priv'] as String)));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> oublierDemandeCle() => _effacer('demande.cle');
+
   /// Combien de blocs d'archive ont déjà été repris sur cet appareil.
   ///
   /// ⚠️ UN NOMBRE, PAS UNE DATE. Les blocs ne se modifient jamais et ne se

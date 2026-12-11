@@ -8,13 +8,18 @@ import 'cache_ecrans.dart';
 import 'locale_controller.dart';
 import 'maintenance.dart';
 import 'server_config.dart';
+import 'version_app.dart';
 
 /// Exception levée quand l'API renvoie une erreur (status >= 400).
 class ApiException implements Exception {
   final int statusCode;
   final String message;
   final String? code;
-  ApiException(this.statusCode, this.message, [this.code]);
+
+  /// Le corps `error` de la réponse (27/11/2026) : certains refus portent un
+  /// détail utile à l'écran — la date jusqu'à laquelle attendre, par exemple.
+  final Map<String, dynamic>? detail;
+  ApiException(this.statusCode, this.message, [this.code, this.detail]);
 
   @override
   String toString() => message;
@@ -293,6 +298,8 @@ class ApiClient {
         "Content-Type": "application/json",
         "Accept-Language": LocaleController.codeCourant,
         "X-Alanya-Capacites": "sfu",
+        // La version de cette application (09/12/2026, `version_app.dart`).
+        "X-Alanya-Version": VersionApp.entete,
         if (bearer != null) "Authorization": "Bearer $bearer",
       };
 
@@ -317,7 +324,7 @@ class ApiClient {
       final code = err?["code"] as String?;
       // Le serveur est en maintenance : l'écran d'attente prend le relais.
       if (res.statusCode == 503 && code == "MAINTENANCE") Maintenance.signaler();
-      throw ApiException(res.statusCode, msg, code);
+      throw ApiException(res.statusCode, msg, code, err);
     }
     return data;
   }

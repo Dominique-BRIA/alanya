@@ -80,6 +80,14 @@ class ConversationCache {
     }
   }
 
+  /// Ferme la base : un changement de compte déplace son fichier
+  /// (`ComptesTelephone`). La prochaine lecture rouvre celle qui est en place.
+  static Future<void> fermer() async {
+    final db = _db;
+    _db = null;
+    await db?.close();
+  }
+
   /// Vide tout le cache (à appeler au logout).
   static Future<void> clear() async {
     try {

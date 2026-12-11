@@ -8,6 +8,10 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../account/account_repository.dart';
+import '../contacts_recuperation_section.dart';
+import 'package:provider/provider.dart';
 
 import '../../../core/app_snackbar.dart';
 import '../../../core/erreur_lisible.dart';
@@ -68,23 +72,11 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
 
   /* ══════════════ ACTIONS ══════════════ */
 
-  /// Ajoute une clé de récupération à une archive déjà ouverte.
-  ///
-  /// ⚠️ RIEN N'EST RECHIFFRÉ : on ré-enveloppe 32 octets. Une archive de cent
-  /// mégaoctets gagne une serrure en quelques millisecondes.
-  Future<void> _nouvelleCle() => _avec(() async {
-        final cle = await context.e2ee?.sauvegarde.ajouterCleRecuperation();
-        if (!mounted) return;
-        if (cle == null) {
-          showAppSnackBar(
-            "La sauvegarde n'est pas ouverte sur cet appareil. "
-            "Restaurez-la d'abord avec votre clé de récupération.",
-          );
-          return;
-        }
-        await _montrerCle(cle);
-        await _relire();
-      });
+  /*
+   * ⚠️ PLUS DE « CRÉER UNE CLÉ DE RÉCUPÉRATION » (28/11/2026) : un seul code
+   * pour tout, celui du compte (Réglages › Code de récupération). Les 12 mots
+   * déjà notés ouvrent toujours, par « Restaurer avec mon code ».
+   */
 
   /// CRÉE L'ARCHIVE, AVEC SES DEUX SERRURES.
   ///
@@ -117,8 +109,8 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
           final cle =
               await pile.sauvegarde.activerAvecDeuxSerrures(mdp, pile.coffre);
           if (!mounted) return;
-          // `null` : une archive existait déjà et vient d'être ouverte — il n'y
-          // a pas de NOUVELLE clé de récupération à montrer.
+          // Plus de 12 mots (28/11/2026) : `cle` reste nulle ; le code du
+          // compte se relie par la veille.
           if (cle != null) await _montrerCle(cle);
           await _relire();
         } catch (e) {
@@ -187,9 +179,10 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
         final saisie = await _demanderTexte(
           titre: 'Restaurer la sauvegarde',
           explication:
-              'Saisissez vos douze mots. Majuscules et espaces en trop ne '
-              'posent pas de problème.',
-          champ: 'Clé de récupération',
+              'Saisissez votre code de récupération (ou vos douze mots, si '
+              'vous en avez). Majuscules et espaces en trop ne posent pas de '
+              'problème.',
+          champ: 'Code de récupération',
         );
         if (saisie == null || saisie.isEmpty) return;
 
@@ -197,9 +190,13 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
             .ouvrirParRecuperation(saisie, pile.coffre);
         if (!mounted) return;
         if (!ok) {
-          showAppSnackBar("Ces mots n'ouvrent pas la sauvegarde.");
+          showAppSnackBar("Ce code n'ouvre pas la sauvegarde.");
           return;
         }
+        // Relier l'archive au mot de passe actuel (27/11/2026) : sans cela,
+        // chaque nouvel appareil redemanderait les 12 mots.
+        await _relierAuMotDePasse(pile);
+        if (!mounted) return;
         final r = await pile.sauvegarde.restaurer();
         if (!mounted) return;
         showAppSnackBar(
@@ -210,6 +207,52 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
         );
         await _relire();
       });
+
+  /// Après une ouverture par les 12 mots : on demande le mot de passe actuel,
+  /// on le vérifie auprès du serveur, et la serrure « mot de passe » est
+  /// refaite avec lui. Facultatif : « Plus tard » laisse l'archive telle
+  /// quelle, et la prochaine connexion sur cet appareil la réparera.
+  Future<void> _relierAuMotDePasse(PileE2ee pile) async {
+    final ctrl = TextEditingController();
+    final mdp = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr(ctx, 'arch_relier_titre')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(tr(ctx, 'arch_relier_texte')),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctrl,
+            obscureText: true,
+            autofocus: true,
+            decoration: InputDecoration(labelText: tr(ctx, 'current_password')),
+            onSubmitted: (v) => Navigator.pop(ctx, v),
+          ),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr(ctx, 'arch_plus_tard')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: Text(tr(ctx, 'save')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (mdp == null || mdp.isEmpty || !mounted) return;
+    try {
+      await context.read<AccountRepository>().verifierMotDePasse(mdp);
+    } catch (_) {
+      if (mounted) showAppSnackBar(tr(context, 'arch_mdp_incorrect'));
+      return;
+    }
+    if (await pile.sauvegarde.relierAuMotDePasse(mdp, compte: pile.compteId) && mounted) {
+      showAppSnackBar(tr(context, 'arch_relier_ok'));
+    }
+  }
 
   /// Supprime tout — définitivement.
   ///
@@ -413,7 +456,13 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
                  * rouge. Une serrure absente n'est pas une panne : c'est un
                  * choix que l'utilisateur n'a pas encore fait.
                  */
-                for (final t in const ['motdepasse', 'recuperation', 'trousseau'])
+                for (final t in [
+                  'motdepasse',
+                  'code',
+                  // Les 12 mots ne se créent plus : montrés seulement s'ils sont là.
+                  if (_a('recuperation')) 'recuperation',
+                  'trousseau',
+                ])
                   ListTile(
                     dense: true,
                     leading: Icon(
@@ -423,7 +472,8 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
                     ),
                     title: Text(switch (t) {
                       'motdepasse' => 'Mot de passe',
-                      'recuperation' => 'Clé de récupération',
+                      'code' => 'Code de récupération',
+                      'recuperation' => 'Clé de 12 mots',
                       _ => 'Trousseau de l’appareil',
                     }),
                   ),
@@ -443,17 +493,9 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                if (active)
-                  FilledButton(
-                    onPressed: _occupe ? null : _nouvelleCle,
-                    child: Text(_a('recuperation')
-                        ? 'Remplacer ma clé de récupération'
-                        : 'Créer une clé de récupération'),
-                  ),
-                if (active) const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: _occupe ? null : _restaurerAvecCle,
-                  child: const Text('Restaurer avec ma clé de récupération'),
+                  child: const Text('Restaurer avec mon code de récupération'),
                 ),
                 /*
                  * 🔴 LA SORTIE LA PLUS ÉVIDENTE MANQUAIT. L'écran ne proposait que
@@ -483,6 +525,8 @@ class _SauvegardeChiffreeScreenState extends State<SauvegardeChiffreeScreen> {
                       child: const Text('Ouvrir avec cet appareil'),
                     ),
                 ],
+                // Les contacts de récupération (27/11/2026, chantier 2).
+                if (active) const ContactsRecuperationSection(),
                 if (active) ...[
                   const SizedBox(height: 24),
                   TextButton(

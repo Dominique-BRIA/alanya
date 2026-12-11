@@ -21,7 +21,8 @@ class VerifyResult {
   /// reconnecté, son compte est perdu. L'écran DOIT donc le lui faire
   /// confirmer, pas seulement l'afficher.
   ///
-  /// Nul pour une inscription avec adresse.
+  /// Inscription AVEC adresse aussi depuis le 27/11/2026 (demande du user) :
+  /// tout compte reçoit son code, montré par l'écran de fin d'inscription.
   final String? idRecuperation;
 
   VerifyResult(
@@ -91,17 +92,19 @@ class AuthRepository {
     );
   }
 
-  /// L'identifiant de récupération du compte connecté, ou `null` s'il n'en a
-  /// pas (compte ouvert avec une adresse).
+  /// GÉNÈRE un nouveau code de récupération, mot de passe à l'appui
+  /// (28/11/2026). L'ancien cesse de marcher. Le code est rendu UNE fois : le
+  /// serveur n'en garde que l'empreinte, car il ouvre aussi la sauvegarde.
   ///
-  /// ⚠️ À N'APPELER QU'APRÈS une confirmation biométrique : la réponse est un
-  /// secret équivalent à un mot de passe.
-  Future<({String? idRecuperation, bool aAdresse})> idRecuperation(
-      String accessToken) async {
-    final data =
-        await _api.get("/api/account/recovery-id", bearer: accessToken);
+  /// ⚠️ LE MOT DE PASSE EST VÉRIFIÉ PAR LE SERVEUR, et pas seulement la
+  /// biométrie : un code permet de reprendre le compte et ses messages.
+  Future<({String idRecuperation, bool aAdresse})> nouveauCodeRecuperation(
+      String accessToken, String motDePasse) async {
+    final data = await _api.post(
+        "/api/account/recovery-id", {"password": motDePasse},
+        bearer: accessToken);
     return (
-      idRecuperation: data["idRecuperation"] as String?,
+      idRecuperation: data["idRecuperation"] as String,
       aAdresse: (data["aAdresse"] as bool?) ?? false,
     );
   }
@@ -137,6 +140,8 @@ class AuthRepository {
       data["setupToken"] as String,
       data["publicNumber"] as String,
       (data["needsSetup"] as bool?) ?? true,
+      // Le code de récupération, tiré aussi pour un compte avec adresse.
+      idRecuperation: data["idRecuperation"] as String?,
     );
   }
 
@@ -282,6 +287,18 @@ class AuthRepository {
 
   Future<void> logout(String refreshToken) async {
     await _api.post("/api/auth/logout", {"refreshToken": refreshToken});
+  }
+
+  /// Libère le compte de ce téléphone, avec le jeton d'une session ouverte
+  /// pour l'occasion — un compte gardé mais pas ouvert (`ComptesTelephone`).
+  Future<void> dissocierAvecJeton(String accessToken) async {
+    await _api.post('/api/account/dissocier', const {}, bearer: accessToken);
+  }
+
+  /// Retire l'identité de chiffrement d'un appareil de ce compte, pour que ses
+  /// correspondants cessent de chiffrer pour un téléphone qui ne lira plus.
+  Future<void> retirerCleAppareil(String accessToken, int deviceId) async {
+    await _api.delete('/api/e2ee/cles?deviceId=$deviceId', bearer: accessToken);
   }
 
   AuthSession _session(Map<String, dynamic> data) => AuthSession(

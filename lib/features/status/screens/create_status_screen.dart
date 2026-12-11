@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -120,25 +122,43 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       return;
     }
 
-    final octets = await fichier.readAsBytes();
-    if (!mounted) return;
     /*
      * ⚠️ LA DURÉE NE BORNE PAS LE POIDS. `maxDuration` coupe à une minute, mais
      * une minute filmée en haute définition dépasse largement le plafond du
      * serveur sur un téléphone récent. Le refus arrivait donc après le
      * téléversement complet, sur un 413 que rien n'annonçait.
+     *
+     * 🐛 LA TAILLE SE LIT SUR LE DISQUE, AVANT D'OUVRIR LE FICHIER
+     * (21/11/2026) : la vidéo était chargée en entier pour être mesurée — une
+     * minute en 4K, et l'application se fermait avant même le refus.
      */
-    if (depassePlafondMedia(octets.length)) {
-      _snack(tr(context, 'status_video_limit', {'n': '$plafondMediaMo'}));
+    final int taille;
+    try {
+      taille = await fichier.length();
+    } catch (_) {
       _refermeSiEntreeMedia();
       return;
     }
+    if (!mounted) return;
+    if (depassePlafondMedia(taille)) {
+      // ⚠️ PAS `status_video_limit` : il parle de SECONDES (la durée). Il
+      // disait « ne peut pas dépasser 300 secondes » pour un fichier trop lourd.
+      _snack(tr(context, 'status_trop_lourd', {'n': '$plafondMediaMo'}));
+      _refermeSiEntreeMedia();
+      return;
+    }
+    // Une VIDÉO reste sur le disque : l'éditeur la lit par son chemin, la
+    // publication la compresse et l'envoie depuis le disque. Une photo, déjà
+    // réduite par l'appareil photo, se charge — l'éditeur la dessine.
+    final octets = video ? Uint8List(0) : await fichier.readAsBytes();
+    if (!mounted) return;
     await _editerPuisPublier([
       MediaPickResult(
         bytes: octets,
         fileName: fichier.name,
         mimeType: video ? 'video/mp4' : 'image/jpeg',
         path: fichier.path,
+        tailleSurDisque: video ? taille : null,
       ),
     ]);
   }

@@ -48,6 +48,20 @@ class MediaRepository {
   MediaRepository(this._api);
   final AuthedApi _api;
 
+  /// TRANSFERT PAR RÉFÉRENCE (11/12/2026) : une nouvelle entrée, à mon nom,
+  /// qui désigne LE MÊME fichier chiffré déjà stocké — aucun octet renvoyé.
+  /// `null` si le serveur refuse (vue unique, accès, ancien serveur…) :
+  /// l'appelant reprend alors le chemin habituel. Jumeau du web.
+  Future<String?> reprendre(String id) async {
+    try {
+      final r = await _api.post('/api/media/$id/reprise', const {});
+      final nouveau = r['id'];
+      return nouveau is String ? nouveau : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<UploadedMedia> upload(
     Uint8List bytes,
     String filename,
@@ -91,6 +105,9 @@ class MediaRepository {
     int? durationMs,
     UsageMedia? usage,
     void Function(int envoyes, int total)? onProgress,
+    /// Comme pour [upload] : fichier chiffré de bout en bout, rangé sous un
+    /// nom et un type neutres, jamais dans le stockage public.
+    bool chiffre = false,
   }) async {
     final data = await _api.uploadFile(
       "/api/media",
@@ -102,6 +119,7 @@ class MediaRepository {
         // Sans `usage`, le fichier va dans le stockage PRIVÉ — le bon défaut.
         // Le nommer est un choix délibéré, jamais un oubli.
         if (usage != null) "usage": usage.valeur,
+        if (chiffre) "chiffre": "1",
       },
       onProgress: onProgress,
     );
