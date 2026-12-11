@@ -113,33 +113,13 @@ jobs:
           zip -qry alanya-simulateur.zip Runner.app
           ls -lh alanya-simulateur.zip
 
-      # 🔴 x86_64 SEUL ne tourne plus sur les simulateurs iOS récents (26.4 et
-      # plus, Mac Apple) : on tente aussi arm64, directement par xcodebuild.
-      # Réussite → alanya-simulateur-arm64.zip ; échec → le journal dit quel
-      # module bloque, sans faire échouer le flux.
-      - name: Simulateur arm64 (essai)
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          cd ios
-          xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Debug \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO 'EXCLUDED_ARCHS[sdk=iphonesimulator*]=' \
-            CODE_SIGNING_ALLOWED=NO -derivedDataPath ../build/sim-arm64 build > xcb-arm64.log 2>&1 \
-            || { grep -E 'error:|ld: |building for|BUILD FAILED' xcb-arm64.log | sort -u | head -30 \
-                 | while IFS= read -r l; do echo "::warning::ARM64 ${l:0:900}"; done; exit 1; }
-          APP=$(ls -d ../build/sim-arm64/Build/Products/Debug-iphonesimulator/Runner.app)
-          lipo -info "$APP/Runner"
-          cd "$(dirname "$APP")" && zip -qry alanya-simulateur-arm64.zip Runner.app && ls -lh alanya-simulateur-arm64.zip
-
-      - name: Upload simulateur arm64
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: alanya-ios-simulateur-arm64
-          path: build/sim-arm64/Build/Products/Debug-iphonesimulator/alanya-simulateur-arm64.zip
-          retention-days: 14
-          if-no-files-found: ignore
+      # ⚠️ L'APP SIMULATEUR EST EN x86_64 SEUL (constaté le 11/12/2026) : Flutter
+      # retire arm64 (`EXCLUDED_ARCHS[sdk=iphonesimulator*]=i386 arm64`) parce
+      # que ML Kit (traduction, détection de langue) n'existe pas en arm64 pour
+      # le simulateur — un essai forcé par xcodebuild échoue à l'édition de
+      # liens. Sur Appetize, choisir un iPhone sous iOS 18 (ou antérieur) :
+      # les simulateurs 26.4+ ne lancent plus le x86_64. Les vrais iPhone, eux,
+      # ne sont pas concernés.
 
       - name: Upload simulateur
         uses: actions/upload-artifact@v4
