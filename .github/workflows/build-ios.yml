@@ -90,3 +90,31 @@ jobs:
           name: alanya-ios-non-signe
           path: build/ios/iphoneos/Runner-non-signe.zip
           retention-days: 7
+
+      # L'APPLICATION POUR LE SIMULATEUR (11/12/2026) : à déposer sur Appetize
+      # (appetize.io) pour voir et manipuler la version iPhone dans un
+      # navigateur, sans Mac ni compte Apple. Appetize n'accepte QUE ce format
+      # (un Runner.app de simulateur, zippé), jamais une IPA.
+      #
+      # ⚠️ EN MODE DEBUG : Flutter ne construit pas de release pour le
+      # simulateur. L'app est un peu plus lente et porte le bandeau « DEBUG » ;
+      # elle parle au vrai serveur comme l'APK.
+      #
+      # `lipo -info` écrit dans le journal les architectures contenues
+      # (arm64 / x86_64) : Appetize les choisit d'après elles.
+      - name: Application pour le simulateur (Appetize)
+        run: |
+          set -o pipefail
+          flutter build ios --simulator --debug --build-number=${{ github.run_number }} \
+            --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=1.0.${{ github.run_number }} 2>&1 | tail -15
+          lipo -info build/ios/iphonesimulator/Runner.app/Runner
+          cd build/ios/iphonesimulator
+          zip -qry alanya-simulateur.zip Runner.app
+          ls -lh alanya-simulateur.zip
+
+      - name: Upload simulateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: alanya-ios-simulateur
+          path: build/ios/iphonesimulator/alanya-simulateur.zip
+          retention-days: 14
