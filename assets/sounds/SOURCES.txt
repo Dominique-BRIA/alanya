@@ -1,6 +1,6 @@
 annonce_enregistrement_fr.mp3 — « Cet appel est enregistré. »
-  Voix de synthèse « siwis » (moteur Piper), entraînée sur le corpus SIWIS French
+  Voix de synthèse « siwis », entraînée sur le corpus SIWIS French
   Speech Synthesis Database, université d'Édimbourg, licence CC BY 4.0
   (https://datashare.is.ed.ac.uk/handle/10283/2353). Son mis à niveau.
 annonce_enregistrement_en.mp3 — « This call is being recorded. »
-  Voix de synthèse « ljspeech » (moteur Piper), corpus LJ Speech, domaine public.
+  Voix de synthèse « ljspeech », corpus LJ Speech, domaine public.
