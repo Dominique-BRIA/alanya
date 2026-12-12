@@ -18,6 +18,21 @@ class VersionApp {
   static const int build = int.fromEnvironment('APP_BUILD', defaultValue: 0);
   static const String version = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
+  /// D'où vient cette application : `play` pour le Play Store, vide pour l'APK
+  /// de notre site (12/12/2026). Posé par la CI (`--dart-define=CANAL=play`).
+  static const String canal = String.fromEnvironment('CANAL', defaultValue: '');
+
+  /// 🔴 Venue du Play Store, l'application ne propose JAMAIS de s'installer
+  /// depuis notre site : le règlement de Google l'interdit.
+  static const bool duPlayStore = canal == 'play';
+
+  /// Notre fiche, quand la console n'a pas encore son lien.
+  static const String ficheSurLePlayStore =
+      'https://play.google.com/store/apps/details?id=com.alanya237.work';
+
+  /// La version montrée dans les réglages : « 1.0.811 ».
+  static String get affichee => version.isEmpty ? 'dev' : version;
+
   static String get plateforme =>
       defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
 

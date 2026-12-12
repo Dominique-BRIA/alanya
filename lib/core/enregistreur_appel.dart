@@ -33,8 +33,9 @@ typedef FichiersAppel = ({String agent, String client, int dureeMs});
 /// décrochage ; la DISTANTE n'arrive qu'après la négociation WebRTC. D'où
 /// [attacherDistant], appelé séparément quand le flux distant apparaît.
 ///
-/// ⚠️ **AUCUNE ANNONCE N'EST FAITE AU CORRESPONDANT** — décision explicite du
-/// user (20/08/2026). Ni tonalité, ni message, ni indicateur de son côté.
+/// 🔴 **JAMAIS AVANT L'ANNONCE** (décision du user, 12/12/2026, qui remplace
+/// celle du 20/08/2026) : `CallController` n'appelle [demarrer] qu'une fois
+/// l'autre personne prévenue, par la mention à l'écran et le message vocal.
 ///
 /// ⚠️ **Singleton** : un enregistrement appartient à un APPEL, pas à un écran.
 class EnregistreurAppel {

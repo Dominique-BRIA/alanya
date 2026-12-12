@@ -216,6 +216,9 @@ class RealtimeClient extends ChangeNotifier {
     // invitation de transfert n'atteint jamais la cible et l'initiateur attend
     // indéfiniment que la cible rejoigne.
     "call_invite",
+    // L'annonce de l'enregistrement (12/12/2026) : perdue, l'appel ne serait
+    // pas enregistré.
+    "call_recording",
     // Une éviction perdue laisse l'appareil sortant connecté jusqu'à
     // l'expiration de son jeton d'accès, soit un quart d'heure. Elle part
     // justement au moment le plus défavorable : la socket vient d'être ouverte
@@ -447,6 +450,14 @@ class RealtimeClient extends ChangeNotifier {
         "state": state,
         if (userId != null) "userId": userId,
         if (displayName != null) "displayName": displayName,
+      });
+
+  /// L'annonce « Cet appel est enregistré » : `annonce` (l'agent la demande),
+  /// `recu` (mon téléphone l'a affichée et jouée), `fin`.
+  void callRecording(String callId, String action) => _send({
+        "type": "call_recording",
+        "callId": callId,
+        "action": action,
       });
 
   /// Invite un utilisateur (par son numéro public) dans un appel en cours.

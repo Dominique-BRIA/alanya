@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/authed_api.dart';
+import '../../core/version_app.dart';
 import '../../l10n/app_localizations.dart';
 
 /// CE QUE LA CONSOLE DEMANDE AU DÉMARRAGE (09/12/2026).
@@ -48,7 +49,9 @@ class DemarrageApplication {
       return;
     }
 
-    if (etat == 'conseillee') {
+    // Venue du Play Store, l'application s'y met à jour d'elle-même ; notre
+    // numéro le plus récent peut ne pas y être encore.
+    if (etat == 'conseillee' && !VersionApp.duPlayStore) {
       await _proposerMiseAJour(context, maj);
       if (!context.mounted) return;
     }
@@ -166,12 +169,30 @@ class DemarrageApplication {
   /// Le lien de mise à jour pour CE téléphone, ou `null`.
   static String? lienMiseAJour(Map<String, dynamic> maj) {
     if (Platform.isIOS) return maj['lienAppStore'] as String?;
-    return (maj['lienPlayStore'] as String?) ?? (maj['lienTelechargement'] as String?);
+    return lienPlayStore(maj) ??
+        (VersionApp.duPlayStore ? null : maj['lienTelechargement'] as String?);
   }
+
+  /// Le lien de la fiche Play Store : celui de la console, ou — dans la version
+  /// du Play Store, qui n'a pas d'autre issue — celui que l'on connaît.
+  static String? lienPlayStore(Map<String, dynamic> maj) =>
+      (maj['lienPlayStore'] as String?) ??
+      (VersionApp.duPlayStore ? VersionApp.ficheSurLePlayStore : null);
+
+  /// La version du Play Store n'ouvre ni notre page de téléchargement ni un
+  /// fichier d'application, même si une fenêtre de la console y mène.
+  static bool _interdit(Uri uri) =>
+      VersionApp.duPlayStore &&
+      (uri.path.toLowerCase().endsWith('.apk') ||
+          uri.path.toLowerCase().contains('/telecharger'));
 
   static Future<void> _ouvrir(String adresse) async {
     final uri = Uri.tryParse(adresse);
     if (uri == null || uri.scheme != 'https') return;
+    if (_interdit(uri)) {
+      await launchUrl(Uri.parse(VersionApp.ficheSurLePlayStore), mode: LaunchMode.externalApplication);
+      return;
+    }
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 }
@@ -188,8 +209,12 @@ class MiseAJourObligatoireScreen extends StatelessWidget {
     // Sur iPhone, ni Play Store ni APK : la fiche App Store seule, quand elle
     // existe (aligné sur Android le 11/12/2026).
     final ios = Platform.isIOS;
-    final playStore = ios ? miseAJour['lienAppStore'] as String? : miseAJour['lienPlayStore'] as String?;
-    final telechargement = ios ? null : miseAJour['lienTelechargement'] as String?;
+    final playStore = ios
+        ? miseAJour['lienAppStore'] as String?
+        : DemarrageApplication.lienPlayStore(miseAJour);
+    final telechargement = ios || VersionApp.duPlayStore
+        ? null
+        : miseAJour['lienTelechargement'] as String?;
     return PopScope(
       canPop: false,
       child: Scaffold(

@@ -114,7 +114,7 @@
         android:largeHeap="true"
         android:fullBackupContent="@xml/regles_sauvegarde"
         android:dataExtractionRules="@xml/regles_extraction"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
         <!-- `singleTask` et NON `singleTop` : une seule instance de
              l'application peut exister, quel que soit le point d'entrée.
              `singleTop` ne dédoublonne que si l'activité est déjà EN HAUT DE LA

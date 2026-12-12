@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/alanya_id_formatter.dart';
+import '../../../core/version_app.dart';
 import '../../../core/biometric_service.dart';
 import '../../../core/geo_service.dart';
 import '../../geo/screens/geo_disclosure_screen.dart';
@@ -421,7 +422,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: Icons.info_outline,
             iconColor: _muted,
             title: tr(context, 'set_about'),
-            subtitle: tr(context, 'set_version', {'v': '1.0.0'}),
+            subtitle: tr(context, 'set_version', {'v': VersionApp.affichee}),
             trailing: _chevron(),
             onTap: () => _showAbout(),
           ),
@@ -608,7 +609,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 16),
             const AlanyaWordmark(fontSize: 22, letterSpacing: 2),
             const SizedBox(height: 4),
-            Text(tr(context, 'set_version', {'v': '1.0.0'}), style: TextStyle(color: _muted)),
+            Text(tr(context, 'set_version', {'v': VersionApp.affichee}), style: TextStyle(color: _muted)),
             const SizedBox(height: 8),
             Text(tr(context, 'set_app_description'),
                 style: TextStyle(color: _muted, fontSize: 13)),

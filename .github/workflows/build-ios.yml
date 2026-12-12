@@ -8,8 +8,9 @@ name: Build iOS (sans signature)
 # conserve l'application non signée. La signature et l'envoi sur TestFlight
 # viendront avec le compte Apple (voir codemagic.yaml, flux `ios-testflight`).
 #
-# ⚠️ Les machines macOS de GitHub coûtent 10 fois plus de minutes que Linux :
-# le flux ne part que sur la branche iOS, ou à la main.
+# Dépôt public : les machines macOS de GitHub sont gratuites. Elles restent
+# plus lentes et plus rares : le flux ne part que sur la branche iOS, ou à la
+# main.
 on:
   push:
     branches: [feat/ios]
@@ -90,6 +91,26 @@ jobs:
           name: alanya-ios-non-signe
           path: build/ios/iphoneos/Runner-non-signe.zip
           retention-days: 7
+
+      # L'IPA À INSTALLER PAR CÂBLE (12/12/2026) : un vrai iPhone, depuis un PC
+      # Windows, avec un identifiant Apple gratuit. L'outil d'installation
+      # signe l'application avec cet identifiant. Un compte gratuit n'a ni
+      # notifications ni liens associés ; l'extension de partage est retirée,
+      # il ne saurait pas la signer avec son groupe d'applications.
+      - name: IPA pour un iPhone branché au PC
+        run: |
+          mkdir -p ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app ipa/Payload/
+          rm -rf ipa/Payload/Runner.app/PlugIns
+          lipo -info ipa/Payload/Runner.app/Runner
+          cd ipa && zip -qry "alanya-iphone-${{ github.run_number }}.ipa" Payload && ls -lh *.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: alanya-iphone-ipa
+          path: ipa/*.ipa
+          retention-days: 14
 
       # L'APPLICATION POUR LE SIMULATEUR (11/12/2026) : à déposer sur Appetize
       # (appetize.io) pour voir et manipuler la version iPhone dans un

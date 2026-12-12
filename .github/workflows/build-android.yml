@@ -291,10 +291,21 @@ jobs:
       # l'Android App Bundle (.aab). Même code, même clé, même numéro de
       # version que l'APK ci-dessus ; Gradle réutilise ce qu'il vient de
       # compiler, l'étape est donc bien plus courte que la première.
+      #
+      # LE NUMÉRO EST 3000 + n (12/12/2026). Nos APK portent 2000 + n (64 bits)
+      # et 1000 + n (32 bits) : un bundle numéroté n serait PLUS ANCIEN que ce
+      # que les téléphones ont déjà, et le Play Store ne pourrait jamais les
+      # mettre à jour. BUILD_NUMBER est la variable que Gradle lit en premier
+      # (android/app/build.gradle.kts) ; `--build-number` seul serait ignoré.
+      # APP_BUILD reste n : c'est lui que voient la console et le serveur.
+      #
+      # CANAL=play : cette version ne propose jamais l'APK de notre site.
       - name: Build AAB (Play Store)
         run: |
+          export BUILD_NUMBER=$((3000 + GITHUB_RUN_NUMBER))
           flutter build appbundle --release --dart-define=MAPTILER_KEY="$MAPTILER_KEY" \
-            --build-number="$GITHUB_RUN_NUMBER" --build-name="1.0.$GITHUB_RUN_NUMBER" \
+            --dart-define=CANAL=play \
+            --build-number="$BUILD_NUMBER" --build-name="1.0.$GITHUB_RUN_NUMBER" \
             --dart-define=APP_BUILD="$GITHUB_RUN_NUMBER" --dart-define=APP_VERSION="1.0.$GITHUB_RUN_NUMBER"
         env:
           MAPTILER_KEY: ${{ secrets.MAPTILER_KEY }}
