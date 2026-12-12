@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/authed_api.dart';
+import '../../core/version_app.dart';
 import '../../l10n/app_localizations.dart';
 
 /// CE QUE LA CONSOLE DEMANDE AU DÉMARRAGE (09/12/2026).
@@ -47,7 +48,9 @@ class DemarrageApplication {
       return;
     }
 
-    if (etat == 'conseillee') {
+    // Venue du Play Store, l'application s'y met à jour d'elle-même ; notre
+    // numéro le plus récent peut ne pas y être encore.
+    if (etat == 'conseillee' && !VersionApp.duPlayStore) {
       await _proposerMiseAJour(context, maj);
       if (!context.mounted) return;
     }
@@ -153,13 +156,30 @@ class DemarrageApplication {
 
   /// Le Play Store quand la console en a le lien, sinon la page de téléchargement.
   static Future<void> ouvrirMiseAJour(Map<String, dynamic> maj) async {
-    final cible = (maj['lienPlayStore'] as String?) ?? (maj['lienTelechargement'] as String?);
+    final cible = lienPlayStore(maj) ?? (maj['lienTelechargement'] as String?);
     if (cible != null) await _ouvrir(cible);
   }
+
+  /// Le lien de la fiche Play Store : celui de la console, ou — dans la version
+  /// du Play Store, qui n'a pas d'autre issue — celui que l'on connaît.
+  static String? lienPlayStore(Map<String, dynamic> maj) =>
+      (maj['lienPlayStore'] as String?) ??
+      (VersionApp.duPlayStore ? VersionApp.ficheSurLePlayStore : null);
+
+  /// La version du Play Store n'ouvre ni notre page de téléchargement ni un
+  /// fichier d'application, même si une fenêtre de la console y mène.
+  static bool _interdit(Uri uri) =>
+      VersionApp.duPlayStore &&
+      (uri.path.toLowerCase().endsWith('.apk') ||
+          uri.path.toLowerCase().contains('/telecharger'));
 
   static Future<void> _ouvrir(String adresse) async {
     final uri = Uri.tryParse(adresse);
     if (uri == null || uri.scheme != 'https') return;
+    if (_interdit(uri)) {
+      await launchUrl(Uri.parse(VersionApp.ficheSurLePlayStore), mode: LaunchMode.externalApplication);
+      return;
+    }
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 }
@@ -173,8 +193,9 @@ class MiseAJourObligatoireScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final message = (miseAJour['message'] as String?)?.trim();
-    final playStore = miseAJour['lienPlayStore'] as String?;
-    final telechargement = miseAJour['lienTelechargement'] as String?;
+    final playStore = DemarrageApplication.lienPlayStore(miseAJour);
+    final telechargement =
+        VersionApp.duPlayStore ? null : miseAJour['lienTelechargement'] as String?;
     return PopScope(
       canPop: false,
       child: Scaffold(

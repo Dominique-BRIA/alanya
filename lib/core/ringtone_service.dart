@@ -221,6 +221,52 @@ class RingtoneService {
   DateTime? _lastCueAt;
   static const _cueGap = Duration(milliseconds: 700);
 
+  /// « Cet appel est enregistré », joué PENDANT l'appel chez les deux personnes
+  /// (12/12/2026). Rend vrai quand le message a été joué jusqu'au bout.
+  ///
+  /// ⚠️ `inCommunication` ET `none`, pas les défauts : l'appel est en cours. Le
+  /// mode « normal » enlèverait à la conversation sa route audio, et prendre le
+  /// focus pourrait la couper. [hautParleur] redit la sortie actuelle, pour que
+  /// le message sorte là où l'on entend déjà l'autre personne.
+  Future<bool> playAnnonceEnregistrement(String langue,
+      {required bool hautParleur}) async {
+    final p = AudioPlayer();
+    try {
+      await p.setAudioContext(AudioContext(
+        android: AudioContextAndroid(
+          isSpeakerphoneOn: hautParleur,
+          audioMode: AndroidAudioMode.inCommunication,
+          contentType: AndroidContentType.speech,
+          usageType: AndroidUsageType.voiceCommunication,
+          audioFocus: AndroidAudioFocus.none,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.playAndRecord,
+          options: {
+            AVAudioSessionOptions.mixWithOthers,
+            AVAudioSessionOptions.allowBluetooth,
+            if (hautParleur) AVAudioSessionOptions.defaultToSpeaker,
+          },
+        ),
+      ));
+      await p.setReleaseMode(ReleaseMode.stop);
+      await p.setVolume(1.0);
+      final fini = p.onPlayerComplete.first;
+      final code = langue == 'fr' ? 'fr' : 'en';
+      await p.play(AssetSource("sounds/annonce_enregistrement_$code.mp3"));
+      // Le message dure moins de 3 s : au-delà, la lecture est bloquée.
+      await fini.timeout(const Duration(seconds: 8));
+      return true;
+    } catch (e) {
+      debugPrint("[RingtoneService] annonce de l'enregistrement : $e");
+      return false;
+    } finally {
+      try {
+        await p.dispose();
+      } catch (_) {}
+    }
+  }
+
   // ── Centre d'appels (standard) ───────────────────────────────────────────
   //
   // Lecteur DISTINCT de `_player` : l'invite vocale remplace le bip d'attente

@@ -674,6 +674,15 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                   right: 0,
                   child: IgnorePointer(child: Center(child: _pastilleConnexionFaible())),
                 ),
+              // La mention d'enregistrement ne disparaît jamais, même quand les
+              // commandes d'un appel vidéo s'effacent.
+              if (cc.appelEnregistre && !showControls)
+                Positioned(
+                  top: cc.connexionFaible ? 48 : 12,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(child: Center(child: _mentionEnregistrement())),
+                ),
               // Lot 6 : couche de tap plein écran (toggle des contrôles en vidéo).
               Positioned.fill(
                 child: GestureDetector(
@@ -823,6 +832,12 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                             fontSize: 16,
                           ),
                         ),
+                      ],
+                      // L'enregistrement est dit aux deux personnes, pendant
+                      // tout l'appel (12/12/2026).
+                      if (cc.appelEnregistre) ...[
+                        const SizedBox(height: 10),
+                        _mentionEnregistrement(),
                       ],
                       // ── Message du standard, SOUS le libellé du service ──
                       //
@@ -1203,6 +1218,31 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
               style: const TextStyle(color: Colors.white70, fontSize: 14)),
         ]),
       );
+
+  /// « Cet appel est enregistré », un point rouge devant.
+  Widget _mentionEnregistrement() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.fiber_manual_record, size: 12, color: Color(0xFFFF5A52)),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              tr(context, 'call_recorded_notice'),
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _pastilleConnexionFaible() => Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 // `widgets.dart` plutôt que `foundation.dart`, qu'il réexporte :
 // `WidgetsBinding.lifecycleState` sert à distinguer l'application ouverte
@@ -1377,7 +1378,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     traceAppel(
         "acceptIncoming — moi=$myUserId, participants actifs renvoyes par /accept : "
         "${result.activeParticipants.map((p) => p.userId).toList()}, mesh=${_mesh != null ? "pret" : "ABSENT"}");
-    _demarrerEnregistrementSiAutorise(inc.callId, result);
+    _prevoirEnregistrement(inc.callId, result);
     for (final p in result.activeParticipants) {
       if (p.userId != myUserId) {
         // J'ARRIVE dans l'appel : ceux qui y sont déjà m'enverront leur offre.
@@ -1500,7 +1501,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       traceAppel(
           "acceptById — moi=$myUserId, participants actifs renvoyes par /accept : "
           "${result.activeParticipants.map((p) => p.userId).toList()}, mesh=${_mesh != null ? "pret" : "ABSENT"}");
-      _demarrerEnregistrementSiAutorise(callId, result);
+      _prevoirEnregistrement(callId, result);
       for (final p in result.activeParticipants) {
         // Même règle que dans `acceptIncoming` : j'arrive, je ne suis pas
         // l'offreur — ceux déjà présents m'offriront.
@@ -1693,20 +1694,37 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
   /// minuteur compris, et le paquet gardait l'appel dans ses « appels actifs ».
   /// La reprise au démarrage y retrouvait alors un appel fantôme et tentait de
   /// l'accepter — d'où « Cet appel n'est plus disponible » à l'appel suivant.
-  /// Démarre l'enregistrement si, et seulement si, le SERVEUR l'a autorisé.
-  ///
-  /// ⚠️ La décision n'est jamais prise ici : le client ne fait qu'obéir à
-  /// `enregistrer`, calculé par le serveur depuis `center.enregistrement`. La
-  /// dupliquer côté client ferait deux règles à tenir d'accord — et celle qui
-  /// compte, juridiquement comme fonctionnellement, est celle du serveur.
-  ///
-  /// ⚠️ **NI CONSENTEMENT NI ANNONCE AU CORRESPONDANT** — décision explicite du
-  /// user (20/08/2026). Rien n'est joué, rien n'est affiché de son côté.
-  ///
-  /// Non attendu : l'appel ne doit pas attendre le micro pour se connecter.
-  void _demarrerEnregistrementSiAutorise(
-      String callId, AcceptCallResult result) {
-    if (!result.enregistrer) return;
+  // ── « Cet appel est enregistré » (12/12/2026, demande du user) ──────────
+  //
+  // L'enregistrement est ANNONCÉ AUX DEUX PERSONNES, par un message vocal et
+  // une mention à l'écran, AVANT de commencer :
+  //   1. le serveur dit à l'agent que cet appel est à enregistrer (`/accept`) ;
+  //   2. une fois la conversation établie, l'agent demande l'annonce ;
+  //   3. l'application de l'autre personne affiche la mention, joue le message,
+  //      puis confirme (`recu`) ;
+  //   4. à la confirmation — et seulement là — l'agent voit et entend la même
+  //      chose, et l'enregistrement commence.
+  // Une application d'avant ne confirme jamais : l'appel n'est pas enregistré.
+
+  /// L'appel à enregistrer et l'entreprise destinataire, posés au décrochage.
+  ({String callId, int companyId})? _enregistrementPrevu;
+
+  /// L'appel dont l'annonce est affichée ici (agent ou correspondant).
+  String? _appelAnnonce;
+  bool _annonceEnLecture = false;
+
+  /// MON enregistrement a commencé. Distinct de [appelEnregistre] : pendant un
+  /// transfert entre deux agents enregistrés, la mention peut venir de l'autre.
+  bool _enregistrementLance = false;
+  Timer? _relanceAnnonce;
+  int _annoncesEnvoyees = 0;
+
+  /// Faut-il afficher « Cet appel est enregistré » ?
+  bool get appelEnregistre =>
+      _appelAnnonce != null && _appelAnnonce == activeCallId;
+
+  void _prevoirEnregistrement(String callId, AcceptCallResult result) {
+    if (!result.enregistrementAAnnoncer) return;
     // Sans entreprise de destination, le dépôt ne pourra JAMAIS aboutir (le
     // serveur l'exige) : ne rien enregistrer plutôt que produire des fichiers
     // qu'on ne saurait où déposer. Cas réel : un centre `enregistrement = true`
@@ -1716,29 +1734,136 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       traceAppel("enregistrement REFUSÉ (entreprise absente)");
       return;
     }
+    // iPhone : pas d'enregistreur. Annoncer ce qui n'aura pas lieu serait faux.
+    if (!Platform.isAndroid) return;
+    _enregistrementPrevu = (callId: callId, companyId: entreprise);
+  }
+
+  /// Demande l'annonce, et la redemande toutes les 4 s tant que l'autre
+  /// application n'a pas confirmé — cinq fois au plus.
+  ///
+  /// [arrivee] : quelqu'un vient d'entrer dans l'appel ; il doit être prévenu
+  /// lui aussi, même si l'enregistrement a déjà commencé.
+  void _demanderAnnonce({bool arrivee = false}) {
+    final prevu = _enregistrementPrevu;
+    if (prevu == null || prevu.callId != activeCallId || !mediaConnected) return;
+    if (arrivee && _enregistrementLance) {
+      _rt.callRecording(prevu.callId, "annonce");
+      return;
+    }
+    if (_enregistrementLance || (_relanceAnnonce != null && !arrivee)) return;
+    _relanceAnnonce?.cancel();
+    _annoncesEnvoyees = 1;
+    _rt.callRecording(prevu.callId, "annonce");
+    _relanceAnnonce = Timer.periodic(const Duration(seconds: 4), (t) {
+      if (_annoncesEnvoyees >= 5 || activeCallId != prevu.callId) {
+        t.cancel();
+        if (!_enregistrementLance) {
+          traceAppel("enregistrement ABANDONNÉ (annonce non confirmée)");
+        }
+        return;
+      }
+      _annoncesEnvoyees++;
+      _rt.callRecording(prevu.callId, "annonce");
+    });
+  }
+
+  Future<bool> _direAnnonce() {
+    final langue = PushService.navigatorKey.currentContext == null
+        ? 'fr'
+        : _trAppel('call_recorded_voice', 'fr');
+    return RingtoneService.instance
+        .playAnnonceEnregistrement(langue, hautParleur: isSpeakerOn);
+  }
+
+  /// La trame `call_recording` du serveur.
+  Future<void> _surAnnonceEnregistrement(String callId, String action) async {
+    if (callId != activeCallId) return; // un autre de mes appareils est en ligne
+    if (action == "annonce") {
+      if (_annonceEnLecture) return;
+      // Déjà prévenu pour cet appel (transfert, nouvelle demande) : on confirme
+      // sans rejouer le message.
+      if (_appelAnnonce != callId) {
+        _appelAnnonce = callId;
+        notifyListeners();
+        _annonceEnLecture = true;
+        final joue = await _direAnnonce();
+        _annonceEnLecture = false;
+        if (activeCallId != callId) return;
+        if (!joue) {
+          // Le message n'a pas été entendu : on ne confirme pas. La prochaine
+          // demande de l'agent le rejouera.
+          _appelAnnonce = null;
+          notifyListeners();
+          return;
+        }
+      }
+      _rt.callRecording(callId, "recu");
+    } else if (action == "recu") {
+      final prevu = _enregistrementPrevu;
+      if (prevu == null || prevu.callId != callId || _enregistrementLance) return;
+      _enregistrementLance = true;
+      _relanceAnnonce?.cancel();
+      _relanceAnnonce = null;
+      if (_appelAnnonce != callId) {
+        _appelAnnonce = callId;
+        notifyListeners();
+        unawaited(_direAnnonce());
+      }
+      _demarrerEnregistrement(callId, prevu.companyId);
+    } else if (action == "fin") {
+      if (_appelAnnonce != callId || _enregistrementLance) return;
+      _appelAnnonce = null;
+      notifyListeners();
+    }
+  }
+
+  /// L'enregistrement n'a pas pu commencer : la mention ne doit pas rester,
+  /// ni ici ni chez l'autre personne.
+  void _renoncerEnregistrement(String callId, String raison) {
+    traceAppel("enregistrement REFUSÉ ($raison)");
+    _companyEnregistrement = null;
+    _enregistrementPrevu = null;
+    _enregistrementLance = false;
+    _rt.callRecording(callId, "fin");
+    if (_appelAnnonce == callId) {
+      _appelAnnonce = null;
+      notifyListeners();
+    }
+  }
+
+  /// Démarre l'enregistrement. Appelée UNIQUEMENT quand l'autre personne a
+  /// confirmé avoir reçu l'annonce.
+  ///
+  /// Non attendu : l'appel ne doit pas attendre le micro.
+  void _demarrerEnregistrement(String callId, int entreprise) {
     // La voix de l'agent, c'est la piste audio locale. Sans elle, rien à
     // enregistrer — le natif refuserait de toute façon.
     final pistesLocales =
         _mesh?.localStream?.getAudioTracks() ?? const <MediaStreamTrack>[];
     if (pistesLocales.isEmpty) {
-      traceAppel("enregistrement REFUSÉ (aucune piste audio locale)");
+      _renoncerEnregistrement(callId, "aucune piste audio locale");
       return;
     }
     final localTrackId = pistesLocales.first.id;
-    if (localTrackId == null || localTrackId.isEmpty) return;
+    if (localTrackId == null || localTrackId.isEmpty) {
+      _renoncerEnregistrement(callId, "piste audio sans identifiant");
+      return;
+    }
     _companyEnregistrement = entreprise;
     unawaited(EnregistreurAppel.instance.demarrer(callId, localTrackId).then((ok) {
       if (!ok) {
         // Refus du natif : on oublie l'entreprise, sinon `_clore` croirait
         // avoir des pistes à déposer et chercherait des fichiers absents.
-        _companyEnregistrement = null;
+        _renoncerEnregistrement(callId, "le téléphone n'a pas pu enregistrer");
+        return;
       } else {
         // La voix du correspondant n'existe peut-être pas encore (négociation
         // en cours) ; on tente tout de suite, `_onMeshUpdated` retentera dès
         // que le flux distant apparaît.
         _brancherVoixDistanteSiPossible();
       }
-      traceAppel(ok ? "enregistrement démarré" : "enregistrement REFUSÉ");
+      traceAppel("enregistrement démarré");
     }));
   }
 
@@ -1827,6 +1952,12 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     // chemins qui ne peuvent pas l'attendre. Le téléversement se poursuit tout
     // seul, l'appel est déjà fini.
     _cloreEnregistrement(idAppel ?? activeCallId);
+    // La mention aussi : le serveur la retire de lui-même chez l'autre.
+    _relanceAnnonce?.cancel();
+    _relanceAnnonce = null;
+    _enregistrementPrevu = null;
+    _enregistrementLance = false;
+    _appelAnnonce = null;
     RingtoneService.instance.stopIvr();
     _annulerMinuteurConnexion();
     // Filet de sécurité : coupe toute sonnerie encore en cours.
@@ -1975,6 +2106,8 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     // moment fiable pour brancher la voix du correspondant sur un enregistrement
     // déjà démarré. Sans coût si elle l'est déjà, ou s'il n'y a rien à enregistrer.
     _brancherVoixDistanteSiPossible();
+    // La conversation est établie : c'est le moment d'annoncer l'enregistrement.
+    _demanderAnnonce();
     notifyListeners();
   }
 
@@ -2474,6 +2607,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       participantNames[userId] = displayName;
     }
     final isNew = joinedParticipantIds.add(userId);
+    if (isNew) _demanderAnnonce(arrivee: true);
     // Invité = rejoint un appel en cours ET n'était pas un membre initial.
     if (joinedWhileOngoing && isNew && !_initialMemberIds.contains(userId)) {
       invitedParticipantIds.add(userId);
@@ -3051,6 +3185,12 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       // ici : les sessions WebRTC ne sont pas tombées avec la socket, et si leur
       // chemin réseau a lâché, chacune mène déjà sa propre reprise.
       traceAppel("call_rejoined confirmé par le serveur");
+    } else if (type == "call_recording") {
+      final callId = e["callId"] as String?;
+      final action = e["action"] as String?;
+      if (callId != null && action != null) {
+        await _surAnnonceEnregistrement(callId, action);
+      }
     } else if (type == "call_state") {
       final state = e["state"] as String?;
       final callId = e["callId"] as String?;

@@ -47,15 +47,18 @@ class AcceptCallResult {
   final String? groupName;
   final List<CallParticipantInfo> activeParticipants;
 
-  /// Cette conversation doit-elle être ENREGISTRÉE ?
+  /// Cette conversation est-elle à enregistrer, APRÈS l'annonce ?
   ///
   /// La réponse vient du serveur, qui lit `center.enregistrement` pour cet
-  /// agent. ⚠️ **Faux par défaut**, et c'est délibéré : un serveur plus ancien
-  /// n'envoie pas ce champ, et le défaut inverse ferait enregistrer des appels
-  /// que personne n'a autorisés.
-  final bool enregistrer;
+  /// agent. L'enregistrement ne commence qu'une fois l'autre personne prévenue
+  /// (12/12/2026) — voir `CallController._demanderAnnonce`.
+  ///
+  /// ⚠️ **Faux par défaut** : un serveur plus ancien n'envoie pas ce champ, et
+  /// le défaut inverse ferait enregistrer des appels que personne n'a autorisés.
+  final bool enregistrementAAnnoncer;
 
-  /// L'entreprise qui recevra l'enregistrement. Nulle quand [enregistrer] est
+  /// L'entreprise qui recevra l'enregistrement. Nulle quand
+  /// [enregistrementAAnnoncer] est
   /// faux.
   final int? enregistrementCompanyId;
 
@@ -80,7 +83,7 @@ class AcceptCallResult {
     required this.isGroup,
     required this.groupName,
     required this.activeParticipants,
-    this.enregistrer = false,
+    this.enregistrementAAnnoncer = false,
     this.enregistrementCompanyId,
     this.type,
     this.moteur,
@@ -226,7 +229,7 @@ class CallsRepository {
       isGroup: (data["isGroup"] as bool?) ?? false,
       groupName: data["groupName"] as String?,
       activeParticipants: parts,
-      enregistrer: (data["enregistrer"] as bool?) ?? false,
+      enregistrementAAnnoncer: (data["enregistrementAAnnoncer"] as bool?) ?? false,
       enregistrementCompanyId: (data["enregistrementCompanyId"] as num?)?.toInt(),
       type: data["type"] as String?,
       moteur: data["moteur"] as String?,
