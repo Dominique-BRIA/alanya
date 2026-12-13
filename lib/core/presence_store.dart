@@ -27,6 +27,29 @@ class PresenceStore extends ChangeNotifier {
   DateTime? lastSeen(String userId) => _lastSeen[userId];
 
   void _onEvent(Map<String, dynamic> e) {
+    /*
+     * 🔴 À LA RECONNEXION, ON OUBLIE TOUT (13/12/2026).
+     *
+     * Cette carte n'était jamais vidée. Un événement temps réel n'est jamais
+     * rejoué : si un contact s'est déconnecté pendant que NOTRE connexion était
+     * tombée — un tunnel, un passage Wi-Fi → 4G, l'application en arrière-plan —
+     * sa trame `presence: 0` est partie dans le vide, et sa pastille restait
+     * verte pour le reste de la vie du processus. Plus rien ne venait jamais la
+     * contredire.
+     *
+     * On repart donc de « je ne sais pas » : les écrans retombent une fraction
+     * de seconde sur les données REST, puis le serveur redit la vérité — depuis
+     * le 13/12/2026 son instantané de reconnexion annonce AUSSI les absents,
+     * avec leur dernière connexion (`sendPresenceSnapshot`).
+     *
+     * `_lastSeen` n'est pas vidé : une date passée reste vraie.
+     */
+    if (e['type'] == 'ws_connected') {
+      if (_online.isEmpty) return;
+      _online.clear();
+      notifyListeners();
+      return;
+    }
     if (e['type'] != 'presence') return;
     final uid = e['userId'] as String?;
     if (uid == null) return;
