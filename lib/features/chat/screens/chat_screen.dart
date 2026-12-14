@@ -1,6 +1,8 @@
 // chat_screen.dart — WhatsApp previews COMPLET (thumbnails vidéo, PDF, waveform, grille)
 import 'dart:async';
 import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
+import '../../../widgets/texte_en_lignes.dart';
+import '../../../core/lignes_message.dart';
 import '../../../services/e2ee/e2ee_fil.dart' show MessageClair;
 import '../../../services/e2ee/e2ee_fournisseur.dart';
 import '../../../services/e2ee/e2ee_groupe_eclairage.dart';
@@ -4598,7 +4600,7 @@ class _ChatScreenState extends State<ChatScreen>
         if (legende.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-            child: Text.rich(TextSpan(children: spansWhatsApp(legende)),
+            child: TexteEnLignes(legende,
                 style: TextStyle(color: _bubbleTextColor(mine))),
           ),
         Align(
@@ -7772,8 +7774,8 @@ class _ChatScreenState extends State<ChatScreen>
       const SizedBox(height: 5),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Text.rich(
-          TextSpan(children: spansWhatsApp(legende!, tailleBase: 14.5)),
+        child: TexteEnLignes(
+          legende!,
           style: TextStyle(color: onText, fontSize: 14.5),
         ),
       ),
@@ -8024,8 +8026,8 @@ class _ChatScreenState extends State<ChatScreen>
       const SizedBox(height: 5),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Text.rich(
-          TextSpan(children: spansWhatsApp(legende, tailleBase: 14.5)),
+        child: TexteEnLignes(
+          legende,
           style: TextStyle(color: _bubbleTextColor(mine), fontSize: 14.5),
         ),
       ),
@@ -8381,13 +8383,12 @@ class _ChatScreenState extends State<ChatScreen>
            */
           final aTraduction = translated != null;
           final texteAffiche = aTraduction ? translated : displayText;
-          return Text.rich(
-            TextSpan(
-              children: m.mentions.isEmpty
-                  ? spansWhatsApp(texteAffiche)
-                  : _spansAvecMentions(texteAffiche, m, onTextColor),
-            ),
+          return TexteEnLignes(
+            texteAffiche,
             style: TextStyle(color: onTextColor),
+            spans: m.mentions.isEmpty
+                ? null
+                : (morceau) => _spansAvecMentions(morceau, m, onTextColor),
           );
         })(),
         // L'ORIGINAL, sous la traduction — et la langue dont il vient.
@@ -9286,10 +9287,14 @@ class _ChatScreenState extends State<ChatScreen>
                               controller: _inputCtrl,
                               focusNode: _inputFocus,
                               minLines: 1,
-                              maxLines: 4,
-                              textInputAction: TextInputAction.send,
+                              maxLines: 6,
+                              // Entrée va à la ligne, et c'est le bouton qui
+                              // envoie — comme WhatsApp (14/12/2026). Elle
+                              // envoyait : un message de plusieurs lignes ne
+                              // pouvait pas s'écrire normalement.
+                              keyboardType: TextInputType.multiline,
+                              textInputAction: TextInputAction.newline,
                               onChanged: _onInputChanged,
-                              onSubmitted: (_) => _send(),
                               // La colonne `message.content` est un VARCHAR(500) :
                               // au-delà, le serveur COUPE. Borner la saisie évite
                               // d'écrire un texte qui arriverait amputé sans
@@ -9305,6 +9310,9 @@ class _ChatScreenState extends State<ChatScreen>
                               // la frappe — c'est le cas qui compte, personne ne
                               // tape 500 caractères à la main.
                               inputFormatters: [
+                                // Les listes d'abord : la limite de longueur a
+                                // le dernier mot.
+                                const FormateurListe(),
                                 LengthLimitingTextInputFormatter(
                                     longueurMaxContenu),
                               ],

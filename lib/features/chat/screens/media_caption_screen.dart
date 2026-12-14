@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../core/lignes_message.dart';
 import '../../../core/app_snackbar.dart';
 import '../../../core/compression_envoi.dart';
 import '../../../core/plafond_media.dart';
@@ -945,6 +946,8 @@ class _MediaCaptionScreenState extends State<MediaCaptionScreen> {
                 enabled: !(_vueUnique && _vueUniquePossible),
                 onChanged: (_) => _majRequeteMention(),
                 textCapitalization: TextCapitalization.sentences,
+                // Les mêmes listes automatiques que le message (14/12/2026).
+                inputFormatters: const [FormateurListe()],
                 maxLines: 4,
                 minLines: 1,
                 style: const TextStyle(color: Colors.white, fontSize: 15),
