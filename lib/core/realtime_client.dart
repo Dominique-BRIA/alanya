@@ -452,6 +452,18 @@ class RealtimeClient extends ChangeNotifier {
         if (displayName != null) "displayName": displayName,
       });
 
+  /// Réserver une conversation ([lock] vrai) ou rendre la main (14/12/2026).
+  /// [detenteur] : le nom montré aux autres appareils du compte.
+  void conversationLock(String convId, bool lock,
+          {required int appareilId, String? detenteur}) =>
+      _send({
+        "type": "conversation_lock",
+        "convId": convId,
+        "lock": lock,
+        "appareilId": appareilId,
+        if (detenteur != null) "detenteur": detenteur,
+      });
+
   /// L'annonce « Cet appel est enregistré » : `annonce` (l'agent la demande),
   /// `recu` (mon téléphone l'a affichée et jouée), `fin`.
   void callRecording(String callId, String action) => _send({

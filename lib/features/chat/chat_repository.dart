@@ -145,6 +145,12 @@ class ChatRepository {
     return Message.fromJson(data);
   }
 
+  /// La réservation de cette conversation, vue de CET appareil (14/12/2026) :
+  /// `reservable`, `lock` ({appareilId, detenteur} ou nul), `parMoi`,
+  /// `appareilId` (le mien, tel que le serveur le connaît).
+  Future<Map<String, dynamic>> verrou(String convId) =>
+      _api.get("/api/conversations/$convId/verrou");
+
   /// Envoi REST d'un message média (repli si le WebSocket est indisponible).
   /// [statutCite] : une réponse VOCALE à un statut (01/11/2026), qui le cite
   /// comme une réponse écrite.

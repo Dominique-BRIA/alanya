@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../features/chat/chat_repository.dart';
+import 'api_client.dart';
 import 'connectivity_service.dart';
 import 'message_cache.dart';
 
@@ -198,6 +199,17 @@ class Outbox extends ChangeNotifier {
           await _remove(entry.tempId);
           await MessageCache.upsert(sent, entry.convId);
           notifyListeners();
+        } on ApiException catch (e) {
+          // Conversation réservée par un autre appareil de ce compte
+          // (14/12/2026) : réessayer ne changera rien tant qu'il a la main.
+          if (e.statusCode == 423) {
+            _entries.removeWhere((x) => x.tempId == entry.tempId);
+            await _remove(entry.tempId);
+            notifyListeners();
+            continue;
+          }
+          await _echec(entry);
+          break;
         } catch (_) {
           // Échec : incrémente les tentatives mais on garde en file.
           // Abandonne après 5 tentatives pour ne pas boucler à l'infini.
@@ -227,6 +239,31 @@ class Outbox extends ChangeNotifier {
     } finally {
       _flushing = false;
     }
+  }
+
+  /// Une tentative ratée : compte l'essai, et abandonne après le cinquième.
+  /// Rend vrai pour signaler qu'on s'arrête là pour ce tour.
+  Future<bool> _echec(OutboxEntry entry) async {
+    final idx = _entries.indexWhere((e) => e.tempId == entry.tempId);
+    if (idx < 0) return true;
+    final old = _entries[idx];
+    if (old.attempts >= 4) {
+      _entries.removeAt(idx);
+      await _remove(old.tempId);
+    } else {
+      final updated = OutboxEntry(
+        tempId: old.tempId,
+        convId: old.convId,
+        content: old.content,
+        replyToId: old.replyToId,
+        createdAt: old.createdAt,
+        attempts: old.attempts + 1,
+      );
+      _entries[idx] = updated;
+      await _persist(updated);
+    }
+    notifyListeners();
+    return true;
   }
 
   Future<void> clear() async {

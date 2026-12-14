@@ -18,6 +18,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 
+import '../../../core/device_registry.dart';
 import '../../../core/avec_reprises.dart';
 import '../../../core/detecteur_capture.dart';
 import '../../../core/compression_image.dart';
@@ -702,6 +703,7 @@ class _ChatScreenState extends State<ChatScreen>
     EnvoiMediaStore.instance.addListener(_surEnvois);
     PreparationsEnvoi.instance.addListener(_surEnvois);
     _rtSub = rt.events.listen(_onRealtimeEvent);
+    unawaited(_chargerVerrou());
     // ⚠️ Une relève faite par un AUTRE écran doit aussi remplir ce fil : une
     // enveloppe ne se relève qu’une fois. Voir `PileE2ee.releves`.
     _relevesSub = context.e2ee?.releves.listen(_appliquerReleve);
@@ -1258,6 +1260,12 @@ class _ChatScreenState extends State<ChatScreen>
   void _onRealtimeEvent(Map<String, dynamic> e) {
     if (!mounted) return;
     final type = e["type"];
+    if (type == "conversation_lock") {
+      _surVerrou(e);
+      return;
+    }
+    // La socket revient : la réservation a pu changer pendant la coupure.
+    if (type == "ws_connected") unawaited(_chargerVerrou());
     if (type == "error" && e["code"] == "COMPTE_OFFICIEL") {
       _surRefusOfficiel(tempId: e["tempId"] as String?);
       return;
@@ -2349,6 +2357,93 @@ class _ChatScreenState extends State<ChatScreen>
   /// serveur le pose. Ne repasse jamais à `false` : le serveur ne change pas
   /// d'avis sur un compte officiel.
   bool _officiel = false;
+
+  // ── Réservation de la conversation, la « prise de main » (14/12/2026) ──
+  //
+  // Un compte d'entreprise ouvert sur plusieurs appareils : celui qui réserve
+  // la conversation est le seul à pouvoir y écrire et à recevoir ses appels.
+  // Les autres la lisent toujours. Règle tenue par le serveur, qui refuse
+  // aussi l'envoi (423) ; ici on ne fait que la montrer.
+  bool _reservable = false;
+  int? _monAppareil;
+  int? _verrouAppareil;
+  String? _verrouDetenteur;
+  bool _verrouEnCours = false;
+
+  bool get _parMoi =>
+      _verrouAppareil != null && _monAppareil != null && _verrouAppareil == _monAppareil;
+  bool get _reserveeAilleurs => _verrouAppareil != null && !_parMoi;
+
+  Future<void> _chargerVerrou() async {
+    try {
+      final d = await context.read<ChatRepository>().verrou(widget.convId);
+      if (!mounted) return;
+      final lock = (d['lock'] as Map?)?.cast<String, dynamic>();
+      setState(() {
+        _reservable = d['reservable'] == true;
+        _monAppareil = (d['appareilId'] as num?)?.toInt() ?? _monAppareil;
+        _verrouAppareil = (lock?['appareilId'] as num?)?.toInt();
+        _verrouDetenteur = lock?['detenteur'] as String?;
+      });
+    } catch (_) {
+      // Serveur plus ancien ou réseau coupé : rien à montrer, le serveur reste
+      // le garde de l'écriture.
+    }
+  }
+
+  void _surVerrou(Map<String, dynamic> e) {
+    if (e["convId"] != widget.convId) return;
+    setState(() {
+      _verrouEnCours = false;
+      if (e["locked"] == true) {
+        _verrouAppareil = (e["appareilId"] as num?)?.toInt();
+        _verrouDetenteur = e["detenteur"] as String? ?? _verrouDetenteur;
+      } else {
+        _verrouAppareil = null;
+        _verrouDetenteur = null;
+      }
+    });
+  }
+
+  Future<void> _basculerVerrou() async {
+    if (_reserveeAilleurs || _verrouEnCours) return;
+    final id = _monAppareil ?? await DeviceRegistry.instance.appareilId();
+    if (id == null || !mounted) return;
+    _monAppareil = id;
+    final moi = context.read<AuthController>().user;
+    setState(() => _verrouEnCours = true);
+    _rt.conversationLock(widget.convId, !_parMoi,
+        appareilId: id,
+        detenteur: moi == null ? null : "${moi.nomAffiche} · ${DeviceRegistry.instance.libelle}");
+    // Sans réponse du serveur (réseau coupé), le bouton redevient utilisable.
+    Future.delayed(const Duration(seconds: 6), () {
+      if (mounted && _verrouEnCours) setState(() => _verrouEnCours = false);
+    });
+  }
+
+  Widget _bandeauReservee() {
+    final nom = _verrouDetenteur?.trim();
+    return SafeArea(
+      top: false,
+      child: Container(
+        width: double.infinity,
+        color: _composerBg,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(children: [
+          Icon(Icons.lock_outline, size: 18, color: _muted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              nom == null || nom.isEmpty
+                  ? tr(context, 'conv_reservee_appareil')
+                  : tr(context, 'conv_reservee_par', {'nom': nom}),
+              style: TextStyle(fontSize: 13, color: _muted),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 
   /// Le badge de l'interlocuteur, décidé par le serveur (lu dans le cache).
   BadgeCompte? _badge;
@@ -6782,7 +6877,9 @@ class _ChatScreenState extends State<ChatScreen>
                 icon: const Icon(Icons.translate),
                 onPressed: _openTranslation),
           // Le compte officiel ne décroche jamais : pas de bouton d'appel.
-          if (!_officiel) ...[
+          // Réservée par un autre appareil du compte : lui seul appelle et
+          // reçoit les appels de ce correspondant (le serveur refuserait).
+          if (!_officiel && !_reserveeAilleurs) ...[
             IconButton(
                 tooltip: tr(context, 'video_call'),
                 icon: const Icon(Icons.videocam),
@@ -6799,8 +6896,24 @@ class _ChatScreenState extends State<ChatScreen>
           onSelected: (v) {
             if (v == 'search') _openSearch();
             if (v == 'disappearing') _showDisappearingDialog();
+            if (v == 'reserver') _basculerVerrou();
           },
           itemBuilder: (_) => [
+            // Réserver ou rendre la main : comptes d'entreprise seulement.
+            // Celui qui a la main garde l'entrée, pour pouvoir la rendre.
+            if ((_reservable || _parMoi) && !_reserveeAilleurs)
+              PopupMenuItem(
+                value: 'reserver',
+                enabled: !_verrouEnCours,
+                child: Row(children: [
+                  Icon(_parMoi ? Icons.lock_open : Icons.lock_outline,
+                      size: 20, color: _accent),
+                  const SizedBox(width: 12),
+                  Expanded(
+                      child: Text(tr(context,
+                          _parMoi ? 'conv_rendre_main' : 'conv_reserver'))),
+                ]),
+              ),
             if (!widget.isGroup)
               PopupMenuItem(
                 value: 'search',
@@ -7196,6 +7309,8 @@ class _ChatScreenState extends State<ChatScreen>
             _bandeauOfficiel()
           else if (_annonceSansMoi)
             _bandeauAnnonce()
+          else if (_reserveeAilleurs)
+            _bandeauReservee()
           else ...[
             _panneauMentions(),
             _composer(),
