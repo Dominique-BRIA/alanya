@@ -1540,6 +1540,7 @@ class MeetingController extends ChangeNotifier {
       _coupures.add(MeetingCoupure(
         media: media,
         parNom: _participantNames[fromUserId],
+        partage: e["raison"] == "partage",
       ));
     }
     notifyListeners();
@@ -1736,7 +1737,11 @@ enum MeetingAlerte {
 /// Coupure imposée par l'organisateur : mon micro ou ma caméra vient d'être
 /// éteint par quelqu'un d'autre que moi.
 class MeetingCoupure {
-  const MeetingCoupure({required this.media, this.parNom});
+  const MeetingCoupure({required this.media, this.parNom, this.partage = false});
+
+  /// Coupée parce que [parNom] partage son écran (23/12/2026), et non par
+  /// l'organisateur.
+  final bool partage;
 
   /// `"audio"` (micro) ou `"video"` (caméra).
   final String media;

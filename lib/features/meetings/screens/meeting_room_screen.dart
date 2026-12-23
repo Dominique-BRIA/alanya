@@ -324,7 +324,9 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
       SnackBar(
         content: Text(c.estAudio
             ? tr(context, 'meet_mic_muted_by', {'par': par})
-            : tr(context, 'meet_cam_off_by', {'par': par})),
+            : c.partage
+                ? tr(context, 'meet_cam_off_share', {'nom': par})
+                : tr(context, 'meet_cam_off_by', {'par': par})),
         duration: const Duration(seconds: 5),
       ),
     );
