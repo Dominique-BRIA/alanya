@@ -445,6 +445,13 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
   String activeType = "AUDIO";
   ActiveCallRole? activeRole;
   bool isGroupCall = false;
+
+  /// L'appel était un appel de GROUPE dès le départ (lancé depuis un groupe,
+  /// ou annoncé comme tel en arrivant) — à la différence d'un tête-à-tête dans
+  /// lequel quelqu'un a été INVITÉ, que [inviteToCall] et l'arrivée d'un
+  /// troisième passent aussi en [isGroupCall] (23/12/2026). L'écran s'en sert
+  /// pour garder la photo du correspondant au lieu de l'icône de groupe.
+  bool groupeDesLeDepart = false;
   bool isCallInitiator = false;
   final Map<String, String> participantNames = {};
   final Set<String> joinedParticipantIds = {};
@@ -988,6 +995,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     activeCallId = started.id;
     activeConvId = convId;
     isGroupCall = started.isGroup;
+    groupeDesLeDepart = started.isGroup;
     moteurAppel = started.moteur;
     isCallInitiator = true;
     activePeerName = started.isGroup ? (started.groupName ?? title) : title;
@@ -1103,6 +1111,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     activeCallId = started.id;
     activeConvId = started.convId;
     isGroupCall = false;
+    groupeDesLeDepart = false;
     moteurAppel = "mesh";
     isCallInitiator = true;
     activePeerName = title;
@@ -1304,6 +1313,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       // `_clear()`, qui couperait un appel en cours.
       if (e.code == "ALREADY_JOINED") {
         isGroupCall = inc.isGroup;
+        groupeDesLeDepart = inc.isGroup;
         moteurAppel = inc.moteur;
         activeCallId = inc.callId;
         activeConvId = inc.convId;
@@ -1335,6 +1345,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _acceptationEnCours = null;
     isGroupCall = result.isGroup || inc.isGroup;
+    groupeDesLeDepart = isGroupCall;
     moteurAppel = result.moteur ?? inc.moteur;
     isCallInitiator = false;
     activeCallId = inc.callId; // activeCallId défini AVANT incoming = null
@@ -1431,6 +1442,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final result = await _calls.accept(callId);
       isGroupCall = result.isGroup;
+      groupeDesLeDepart = result.isGroup;
       moteurAppel = result.moteur ?? "mesh";
       isCallInitiator = false;
       activeCallId = callId;
@@ -1994,6 +2006,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     participantAvatars.clear();
     activeRole = null;
     isGroupCall = false;
+    groupeDesLeDepart = false;
     moteurAppel = "mesh";
     isCallInitiator = false;
     participantNames.clear();

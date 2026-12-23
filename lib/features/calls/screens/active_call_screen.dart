@@ -59,6 +59,9 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
   // Lot 3 — UI vidéo dynamique (1-1) : quel flux est en plein écran, et
   // position du cadre flottant (PiP) déplaçable.
   bool _localIsMain = false;
+
+  /// La barre « Autres participants (N) » est dépliée (23/12/2026).
+  bool _autresOuverts = false;
   Offset? _pipPos;
 
   // Lot 6 — polish : auto-masquage des contrôles (vidéo) + drag animé du PiP.
@@ -596,6 +599,32 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
       }
     }
 
+    /*
+     * LA DISPOSITION « À PLUSIEURS » (23/12/2026, maquette du user) : appel
+     * AUDIO en cours avec plus d'une autre personne — un invité dans un
+     * tête-à-tête, ou un vrai groupe. En haut le minuteur ; au centre le
+     * correspondant puis UNE CARTE PAR AUTRE PERSONNE, les suivantes repliées
+     * dans « Autres participants (N) » ; en bas un panneau de commandes.
+     *
+     * 🔴 AUCUN DOUBLON (décision du user) : celui dont le nom est le titre
+     * n'a pas de carte, et il n'y a pas de carte « Vous » — le bouton Muet dit
+     * déjà l'état de mon micro. L'ancienne pastille « X (invité) » faisait en
+     * plus doublon avec la puce « X » des présents.
+     */
+    final vueAPlusieurs = afficheCommeGroupe &&
+        !showVideo &&
+        !useDynamic &&
+        !apercuPlein &&
+        !showIncoming &&
+        cc.ivr == null &&
+        cc.activeRole == ActiveCallRole.ongoing;
+    final autresParticipants =
+        others.where((id) => id != primaryId).toList();
+    // L'icône de groupe n'est que pour un VRAI groupe : un tête-à-tête où
+    // quelqu'un a été invité garde la photo du correspondant (le user, le
+    // 23/12/2026 : « ce n'est pas un appel de groupe mais une invitation »).
+    final iconeGroupe = afficheCommeGroupe && cc.groupeDesLeDepart;
+
     // Lot 6 : auto-masquage des contrôles pendant un appel vidéo actif.
     final autoHideActive = isVideo && cc.activeRole == ActiveCallRole.ongoing;
     final showControls = !autoHideActive || _controlsVisible;
@@ -727,6 +756,14 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                           // pour un appel ordinaire, ou décroché app tuée
                           // (`acceptById` n'a pas cette info).
                           Row(mainAxisSize: MainAxisSize.min, children: [
+                            // Le minuteur monte en haut à droite dans la
+                            // disposition à plusieurs : sous le nom, la place
+                            // va au décompte des présents.
+                            if (vueAPlusieurs && cc.mediaConnected)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 12),
+                                child: _pastilleMinuteur(cc),
+                              ),
                             if (cc.activeIvrFromId != null)
                               IconButton(
                                 icon: const Icon(
@@ -767,7 +804,9 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                         // cet instant, c'est le clavier — pas la photo d'un
                         // standard, qui n'a même pas de visage.
                         CallAvatarWaves(
-                          diameter: _menuStandardAffiche(cc) ? 64 : 104,
+                          diameter: _menuStandardAffiche(cc)
+                              ? 64
+                              : (vueAPlusieurs ? 84 : 104),
                           // Bleu clair et non vert (demande du user,
                           // 17/08/2026) : le vert du thème se distinguait mal
                           // du fond sombre de l'écran d'appel.
@@ -775,9 +814,11 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                           active:
                               cc.activeRole == ActiveCallRole.ongoing ||
                               cc.activeRole == ActiveCallRole.outgoing,
-                          child: afficheCommeGroupe
+                          child: iconeGroupe
                               ? CircleAvatar(
-                                  radius: _menuStandardAffiche(cc) ? 32 : 52,
+                                  radius: _menuStandardAffiche(cc)
+                                      ? 32
+                                      : (vueAPlusieurs ? 42 : 52),
                                   // Foncée : se détache du fond terre cuite.
                                   backgroundColor: AlanyaColors.terracottaDark,
                                   child: Icon(
@@ -789,7 +830,9 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                               : AvatarCircle(
                                   name: name,
                                   avatarUrl: callAvatarUrl,
-                                  radius: _menuStandardAffiche(cc) ? 32 : 52,
+                                  radius: _menuStandardAffiche(cc)
+                                      ? 32
+                                      : (vueAPlusieurs ? 42 : 52),
                                   // Foncée : se détache du fond terre cuite.
                                   backgroundColor: AlanyaColors.terracottaDark,
                                   textColor: Colors.white,
@@ -799,7 +842,10 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                       // (demande du user, 17/08/2026) : chaque point repris ici
                       // revient au pavé numérique.
                       if (!showVideo)
-                        SizedBox(height: _menuStandardAffiche(cc) ? 6 : 20),
+                        SizedBox(
+                            height: _menuStandardAffiche(cc)
+                                ? 6
+                                : (vueAPlusieurs ? 14 : 20)),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Text(
@@ -823,7 +869,25 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                       // quand même sa hauteur de ligne, et l'espacement au-dessus
                       // laisserait un trou sous le nom du centre — visible
                       // précisément dans le cas « pas de nom de service ».
-                      if (_statusText(cc).isNotEmpty) ...[
+                      if (vueAPlusieurs) ...[
+                        // Le correspondant parle : dit sous son nom, puisqu'il
+                        // n'a pas de carte. Le minuteur est en haut.
+                        if (primaryId != null && cc.parle(primaryId)) ...[
+                          const SizedBox(height: 8),
+                          _pastilleParle(),
+                        ],
+                        if (cc.reconnexionEnCours) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            tr(context, 'call_reconnecting'),
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 15),
+                          ),
+                        ] else if (cc.connexionFaible) ...[
+                          const SizedBox(height: 8),
+                          _pastilleConnexionFaible(),
+                        ],
+                      ] else if (_statusText(cc).isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Text(
                           _statusText(cc),
@@ -923,12 +987,14 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                           ),
                         ),
                       ],
-                      if (invitedChipIds.isNotEmpty &&
+                      if (!vueAPlusieurs &&
+                          invitedChipIds.isNotEmpty &&
                           cc.activeRole == ActiveCallRole.ongoing)
                         _invitedChips(cc, invitedChipIds),
                       // Qui parle, en groupe audio (06/11/2026). En vidéo, ce
                       // sont les vignettes qui s'encadrent.
-                      if (afficheCommeGroupe &&
+                      if (!vueAPlusieurs &&
+                          afficheCommeGroupe &&
                           !showVideo &&
                           cc.activeRole == ActiveCallRole.ongoing &&
                           cc.remoteStreams.isNotEmpty)
@@ -953,10 +1019,16 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                             onRetourAccueil: cc.retourAccueilIvr,
                           ),
                         )
+                      else if (vueAPlusieurs)
+                        Expanded(
+                          child: _listeParticipants(cc, autresParticipants),
+                        )
                       else
                         const Spacer(),
                       if (showIncoming)
                         _incomingActions(cc)
+                      else if (vueAPlusieurs)
+                        _panneauCommandes(cc)
                       else if (showActive)
                         _activeActions(cc)
                       else
@@ -966,7 +1038,8 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                           label: tr(context, 'close'),
                           onPressed: () => _popScreen(),
                         ),
-                      const SizedBox(height: 40),
+                      // Le panneau de commandes est ancré en bas, sans marge.
+                      if (!vueAPlusieurs) const SizedBox(height: 40),
                     ],
                   ),
                 ),
@@ -1350,6 +1423,364 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
           ),
         ),
       ),
+    );
+  }
+
+  /* ═══════════ LA DISPOSITION « À PLUSIEURS » (23/12/2026) ═══════════ */
+
+  /// Couleur du texte sur les cartes et le panneau, fonds clairs.
+  static const _texteClair = AlanyaColors.chocolate;
+
+  /// Le minuteur, en haut à droite.
+  Widget _pastilleMinuteur(CallController cc) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.22),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(
+          _formatElapsed(cc),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      );
+
+  /// « Parle », avec l'icône d'onde : l'état se lit en mots, pas qu'en vert.
+  Widget _pastilleParle() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFDDF7E3),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.graphic_eq, size: 15, color: Color(0xFF1E7A3B)),
+          const SizedBox(width: 5),
+          Text(
+            tr(context, 'call_parle'),
+            style: const TextStyle(
+              color: Color(0xFF1E7A3B),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ]),
+      );
+
+  /// « Invité », pour une personne qu'on a fait entrer dans l'appel.
+  Widget _pastilleInvite() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: AlanyaColors.forest,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.person_add_alt_1_rounded,
+              size: 14, color: Colors.white),
+          const SizedBox(width: 5),
+          Text(
+            tr(context, 'guest'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ]),
+      );
+
+  /// Une personne de l'appel : photo, nom, état (« En train de parler »,
+  /// « Audio connecté » ou « Connexion… ») et, à droite, « Parle » ou
+  /// « Invité ». Celui qui parle est entouré de vert — en plus du mot.
+  Widget _carteParticipant(CallController cc, String id) {
+    final nom = cc.participantNames[id] ?? tr(context, 'meet_participant');
+    final parle = cc.parle(id);
+    final connecte = cc.remoteStreams.containsKey(id);
+    final invite = cc.invitedParticipantIds.contains(id);
+    final etat = parle
+        ? tr(context, 'call_en_train_de_parler')
+        : connecte
+            ? tr(context, 'call_audio_connecte')
+            : tr(context, 'call_participant_connexion');
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: parle ? _vertParole : Colors.transparent,
+          width: 2,
+        ),
+      ),
+      child: Row(children: [
+        AvatarCircle(
+          name: nom,
+          avatarUrl: cc.participantAvatars[id],
+          radius: 20,
+          backgroundColor: AlanyaColors.terracottaDark,
+          textColor: Colors.white,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                nom,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: _texteClair,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                etat,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: _texteClair.withValues(alpha: 0.65),
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (parle)
+          _pastilleParle()
+        else if (invite)
+          _pastilleInvite(),
+      ]),
+    );
+  }
+
+  /// Les cartes des AUTRES personnes (ni le correspondant, déjà en titre, ni
+  /// moi). Les trois premières sont visibles ; au-delà, elles se replient
+  /// sous « Autres participants (N) », pour ne pas encombrer l'écran.
+  Widget _listeParticipants(CallController cc, List<String> ids) {
+    if (ids.isEmpty) return const SizedBox.shrink();
+    const visibles = 3;
+    final premiers = ids.take(visibles).toList();
+    final reste = ids.skip(visibles).toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      children: [
+        for (final id in premiers)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _carteParticipant(cc, id),
+          ),
+        if (reste.isNotEmpty) ...[
+          Material(
+            color: AlanyaColors.terracottaDark.withValues(alpha: 0.85),
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _autresOuverts = !_autresOuverts),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(children: [
+                  const Icon(Icons.groups_outlined,
+                      size: 18, color: Colors.white),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      tr(context, 'call_autres_participants',
+                          {'n': '${reste.length}'}),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _autresOuverts ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: const Icon(Icons.keyboard_arrow_down,
+                        color: Colors.white),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+          if (_autresOuverts)
+            for (final id in reste)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: _carteParticipant(cc, id),
+              ),
+        ],
+      ],
+    );
+  }
+
+  /// LE PANNEAU DE COMMANDES, ancré en bas : en haut les actions sur l'appel
+  /// (Message, Inviter, Transférer), en bas celles sur la communication
+  /// (Muet, Haut-parleur, Raccrocher), à portée du pouce.
+  Widget _panneauCommandes(CallController cc) {
+    Widget secondaire({
+      required IconData icone,
+      required String libelle,
+      required VoidCallback onTap,
+      bool actif = false,
+    }) =>
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            child: Material(
+              color: actif
+                  ? AlanyaColors.terracottaDark.withValues(alpha: 0.18)
+                  : AlanyaColors.terracottaLight.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(icone, color: _texteClair, size: 22),
+                    const SizedBox(height: 4),
+                    Text(
+                      libelle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: _texteClair,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    Widget principal({
+      required IconData icone,
+      required String libelle,
+      required VoidCallback onTap,
+      required Color fond,
+      required Color couleurIcone,
+      Color? couleurLibelle,
+    }) =>
+        Expanded(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Material(
+              color: fond,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onTap,
+                child: SizedBox(
+                  width: 60,
+                  height: 60,
+                  child: Icon(icone, color: couleurIcone, size: 27),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              libelle,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              style: TextStyle(
+                color: couleurLibelle ?? _texteClair,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ]),
+        );
+
+    final sortie = cc.sortieCourante;
+    final sortieActive = sortie != SortieAudio.ecouteur;
+    final libelleSortie = cc.aUnCasque
+        ? _nomSortie(cc.sortiesAudio.firstWhere(
+            (s) => s.id == sortie,
+            orElse: () => SortieAudio(sortie, ''),
+          ))
+        : tr(context, 'speaker');
+    const fondNeutre = Color(0xFFEFE6E1);
+    const rouge = Color(0xFFC62828);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 16, 12, 18),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.97),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 18,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          secondaire(
+            icone: Icons.chat_bubble_outline,
+            libelle: tr(context, 'message'),
+            onTap: () => _openChatDuringCall(cc),
+          ),
+          secondaire(
+            icone: Icons.person_add_alt_1,
+            libelle: tr(context, 'invite'),
+            onTap: () => _invite(cc),
+          ),
+          secondaire(
+            icone: cc.isTransferring ? Icons.close : Icons.phone_forwarded,
+            libelle: cc.isTransferring
+                ? tr(context, 'cancel')
+                : tr(context, 'transfer_action'),
+            actif: cc.isTransferring,
+            onTap: cc.isTransferring
+                ? () {
+                    cc.cancelTransfer(reason: tr(context, 'transfer_cancelled'));
+                    showAppSnackBar(tr(context, 'transfer_cancelled'));
+                  }
+                : () => _transfer(cc),
+          ),
+        ]),
+        const SizedBox(height: 18),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          principal(
+            icone: cc.isMuted ? Icons.mic_off : Icons.mic,
+            libelle: cc.isMuted ? tr(context, 'muted') : tr(context, 'microphone'),
+            onTap: cc.toggleMute,
+            fond: cc.isMuted ? AlanyaColors.terracottaDark : fondNeutre,
+            couleurIcone: cc.isMuted ? Colors.white : _texteClair,
+          ),
+          principal(
+            icone: _iconeSortie(sortie),
+            libelle: libelleSortie,
+            onTap: () => cc.aUnCasque ? _choisirSortie(cc) : cc.toggleSpeaker(),
+            fond: sortieActive ? AlanyaColors.terracottaDark : fondNeutre,
+            couleurIcone: sortieActive ? Colors.white : _texteClair,
+          ),
+          principal(
+            icone: Icons.call_end,
+            libelle: cc.isGroupCall && !cc.isCallInitiator
+                ? tr(context, 'leave_action')
+                : tr(context, 'end_call'),
+            onTap: () => _hangUp(cc),
+            fond: rouge,
+            couleurIcone: Colors.white,
+            couleurLibelle: rouge,
+          ),
+        ]),
+      ]),
     );
   }
 
