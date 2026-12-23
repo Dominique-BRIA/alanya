@@ -592,9 +592,11 @@ class RealtimeClient extends ChangeNotifier {
   /// Dit ce que je fais dans la salle et demande son état complet
   /// (`meeting_etat`). [camera] nul : une demande est en cours, je ne me
   /// prononce pas. Jamais rejouée : un vieil état ferait pire que mieux.
-  void meetingSync(int meetingId, {bool? camera}) => _send({
+  /// [diag] : pourquoi mon image ne partait plus, noté dans le journal du serveur.
+  void meetingSync(int meetingId, {bool? camera, String? diag}) => _send({
         "type": "meeting_sync",
         "meetingId": meetingId,
+        if (diag != null) "diag": diag,
         if (camera != null) "camera": camera,
       });
 

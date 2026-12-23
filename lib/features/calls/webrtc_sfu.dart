@@ -210,6 +210,10 @@ class WebrtcSfu implements MoteurMedia {
   final Set<String> _fluxPerimes = {};
   Timer? _minuteur;
   int _essais = 0;
+
+  /// Qui montre une image (caméra ouverte, écran partagé) ; nul : inconnu.
+  Set<String>? _imagesAttendues;
+  int _paquetsVideo = -1;
   int _echecs = 0;
 
   Future<void> _file = Future.value();
@@ -308,6 +312,84 @@ class WebrtcSfu implements MoteurMedia {
     _minuteur = _ferme ? null : Timer(delai, () => unawaited(_verifier()));
   }
 
+  /// QUI DOIT ÊTRE VU (23/12/2026). Une caméra fermée peut avoir une ligne que
+  /// le relais refuse : la redemander sans fin faisait passer TOUS les essais à
+  /// dix secondes, y compris pour ceux qui filment. Elle ne compte plus comme
+  /// un manque ; et dès qu'une image s'ouvre, on va la chercher tout de suite.
+  void definirImagesAttendues(Set<String>? ids) {
+    final avant = _imagesAttendues;
+    final attendues = ids?.where((id) => id != myUserId).toSet();
+    _imagesAttendues = attendues;
+    if (attendues == null || _pc == null) return;
+    final nouvelles = attendues.difference(avant ?? const {});
+    if (nouvelles.any((id) => !_recoitImage(id))) {
+      _essais = 0;
+      _planifier(const Duration(milliseconds: 100));
+    }
+  }
+
+  bool _recoitImage(String userId) =>
+      _midsDe[userId]?.keys.any((nom) => _publiees[userId]?[nom] == "video") ?? false;
+
+  bool _indispensable(PisteDemandee p) =>
+      _publiees[p.userId]?[p.nom] != "video" ||
+      (_imagesAttendues?.contains(p.userId) ?? true);
+
+  /// MON image part-elle ? Nul : pas encore de quoi le dire. Aucun paquet entre
+  /// deux lectures, c'est une ligne muette : le relais la refuse alors à tout
+  /// nouveau venu, qui ne voit que ma photo.
+  Future<bool?> envoieVideo() async {
+    final pc = _pc;
+    if (pc == null ||
+        pc.connectionState != RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+      _paquetsVideo = -1;
+      return null;
+    }
+    var paquets = 0;
+    for (final r in await pc.getStats()) {
+      if (r.type != 'outbound-rtp') continue;
+      if ((r.values['kind'] ?? r.values['mediaType']) != 'video') continue;
+      paquets += (r.values['packetsSent'] as num?)?.toInt() ?? 0;
+    }
+    final avant = _paquetsVideo;
+    _paquetsVideo = paquets;
+    return avant < 0 ? null : paquets != avant;
+  }
+
+  /// Rouvre la caméra et la remet sur la même ligne. L'ancienne est fermée
+  /// D'ABORD : Android refuse d'ouvrir deux fois le même objectif.
+  Future<void> rouvrirCamera() => _enFile(() async {
+        final pc = _pc;
+        final local = _local;
+        if (pc == null || local == null) return;
+        final anciennes = local.getVideoTracks().toList();
+        RTCRtpSender? emetteur;
+        for (final s in await pc.getSenders()) {
+          if (s.track?.kind == "video") emetteur = s;
+        }
+        for (final t in anciennes) {
+          await local.removeTrack(t);
+          await t.stop();
+        }
+        final flux = await navigator.mediaDevices
+            .getUserMedia({"audio": false, "video": WebrtcGroupMesh.contraintesVideo(qualite)});
+        final neuve = flux.getVideoTracks().first;
+        await local.addTrack(neuve);
+        if (emetteur != null) {
+          await emetteur.replaceTrack(neuve);
+        } else {
+          await _publierLocal([neuve]);
+        }
+        onUpdated();
+      });
+
+  /// Rouvre toute la connexion et republie : le dernier recours.
+  void republier() {
+    _reprises = 0;
+    _paquetsVideo = -1;
+    unawaited(_reprendre());
+  }
+
   void _bientot() {
     final rang = _essais < _delaisReprise.length ? _essais : _delaisReprise.length - 1;
     _essais++;
@@ -371,7 +453,8 @@ class WebrtcSfu implements MoteurMedia {
         return false;
       }
     }
-    final complet = pistes.every((p) => _midsDe[p.userId]?.containsKey(p.nom) == true);
+    final complet = pistes.every(
+        (p) => _midsDe[p.userId]?.containsKey(p.nom) == true || !_indispensable(p));
     if (!complet) {
       traceAppel("SFU : des pistes manquent, nouvel essai");
       _bientot();

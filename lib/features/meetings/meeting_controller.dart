@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:alanya_telecom/alanya_telecom.dart';
 
@@ -621,7 +622,73 @@ class MeetingController extends ChangeNotifier {
     // sans quoi le bouton attendrait pour toujours.
     if (demandeCamera) _rt.meetingCamera(id, true);
     _rt.meetingSync(id,
-        camera: demandeCamera ? null : activeIsVideo && !isCameraOff);
+        camera: demandeCamera ? null : activeIsVideo && !isCameraOff,
+        diag: _diagImage);
+    _diagImage = null;
+    unawaited(_controlerMonImage());
+  }
+
+  /// Ceux dont on attend une image, dits au moteur du relais.
+  void _majImagesAttendues() {
+    final moteur = _mesh;
+    if (moteur is! WebrtcSfu) return;
+    moteur.definirImagesAttendues(
+        camerasConnues ? {..._camerasOuvertes, ..._presentateurs} : null);
+  }
+
+  int _imageMuette = 0;
+  String? _diagImage;
+
+  /// MON IMAGE PART-ELLE VRAIMENT ? (23/12/2026)
+  ///
+  /// 🐛 Constaté en production : quelqu'un se croyait filmé et plus rien ne
+  /// partait. Ceux qui étaient déjà là gardaient sa ligne, mais le relais la
+  /// refusait à tout nouveau venu, qui ne voyait que sa photo. On rouvre la
+  /// caméra, puis, si rien ne part encore, toute la connexion.
+  ///
+  /// Application en arrière-plan : Android coupe la caméra, c'est normal.
+  Future<void> _controlerMonImage() async {
+    final moteur = _mesh;
+    if (moteur is! WebrtcSfu) return;
+    bool? part;
+    try {
+      part = await moteur.envoieVideo();
+    } catch (_) {}
+    if (!identical(moteur, _mesh) ||
+        !activeIsVideo ||
+        isCameraOff ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      _imageMuette = 0;
+      return;
+    }
+    if (part != false) {
+      if (part == true) _imageMuette = 0;
+      return;
+    }
+    _imageMuette++;
+    _diagImage = "camera mobile n=$_imageMuette";
+    traceAppel("réunion : mon image ne part plus ($_imageMuette)");
+    // Une connexion trop faible ne se répare pas en la rouvrant sans cesse.
+    if (_imageMuette > 6 && _imageMuette % 6 != 0) return;
+    if (_imageMuette > 1) {
+      moteur.republier();
+      return;
+    }
+    try {
+      await moteur.rouvrirCamera();
+      if (isCameraOff) {
+        // Coupée pendant qu'on la rouvrait.
+        moteur.localStream?.getVideoTracks().forEach((t) => t.enabled = false);
+      }
+    } catch (e) {
+      traceAppel("réunion : caméra impossible à rouvrir ($e)");
+      // Dite coupée, plutôt que d'annoncer une image qui n'existe pas.
+      final id = activeMeetingId;
+      if (id != null && !isCameraOff) {
+        _rt.meetingCamera(id, false);
+        _poseCamera(allumee: false);
+      }
+    }
   }
 
   void _handleMeetingEtat(Map<String, dynamic> e) {
@@ -663,6 +730,7 @@ class MeetingController extends ChangeNotifier {
     _presentateurs
       ..clear()
       ..addAll(partages);
+    _majImagesAttendues();
     notifyListeners();
   }
 
@@ -823,6 +891,7 @@ class MeetingController extends ChangeNotifier {
     _camerasOuvertes
       ..clear()
       ..addAll(ids);
+    _majImagesAttendues();
     final moi = myUserId;
     if (activeIsVideo && !isCameraOff && moi != null) {
       // Reconnexion caméra ouverte : la place s'est rendue quand la socket est
@@ -846,6 +915,7 @@ class MeetingController extends ChangeNotifier {
     } else {
       _camerasOuvertes.remove(userId);
     }
+    _majImagesAttendues();
     if (userId == myUserId) {
       demandeCamera = false;
       // Place accordée : la caméra s'ouvre. Place retirée (l'organisateur a
@@ -1665,6 +1735,7 @@ class MeetingController extends ChangeNotifier {
     } else {
       if (!_presentateurs.remove(fromUserId)) return;
     }
+    _majImagesAttendues();
     notifyListeners();
   }
 
@@ -1679,6 +1750,8 @@ class MeetingController extends ChangeNotifier {
     _camerasOuvertes.clear();
     camerasConnues = false;
     demandeCamera = false;
+    _imageMuette = 0;
+    _diagImage = null;
     connectedSince = null;
     plannedDurationSec = 0;
     organiserId = null;
