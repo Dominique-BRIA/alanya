@@ -28,6 +28,10 @@ class StartedCall {
 
   /// `mesh` ou `sfu` (07/11/2026) : le moteur fixé par le serveur.
   final String moteur;
+
+  /// Nombre de personnes au plus dans l'appel (3 pour un appel ordinaire),
+  /// `null` pour un groupe ou un serveur plus ancien (23/12/2026).
+  final int? placesMax;
   StartedCall({
     required this.id,
     required this.convId,
@@ -38,6 +42,7 @@ class StartedCall {
     required this.memberCount,
     required this.callees,
     this.moteur = "mesh",
+    this.placesMax,
   });
 }
 
@@ -78,6 +83,10 @@ class AcceptCallResult {
   /// `mesh` ou `sfu` (07/11/2026). `null` chez un serveur antérieur : mesh.
   final String? moteur;
 
+  /// Nombre de personnes au plus dans l'appel (3 pour un appel ordinaire),
+  /// `null` pour un groupe ou un serveur plus ancien (23/12/2026).
+  final int? placesMax;
+
   AcceptCallResult({
     required this.id,
     required this.isGroup,
@@ -87,6 +96,7 @@ class AcceptCallResult {
     this.enregistrementCompanyId,
     this.type,
     this.moteur,
+    this.placesMax,
   });
 }
 
@@ -192,6 +202,7 @@ class CallsRepository {
       memberCount: (data["memberCount"] as num?)?.toInt() ?? 2,
       callees: callees,
       moteur: data["moteur"] == "sfu" ? "sfu" : "mesh",
+      placesMax: (data["placesMax"] as num?)?.toInt(),
     );
   }
 
@@ -233,6 +244,7 @@ class CallsRepository {
       enregistrementCompanyId: (data["enregistrementCompanyId"] as num?)?.toInt(),
       type: data["type"] as String?,
       moteur: data["moteur"] as String?,
+      placesMax: (data["placesMax"] as num?)?.toInt(),
     );
   }
 

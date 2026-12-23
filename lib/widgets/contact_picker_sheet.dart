@@ -19,7 +19,14 @@ class ContactPickerSheet extends StatefulWidget {
     this.title,
     this.confirmLabel,
     this.excludeNumbers = const [],
+    this.maxSelection,
+    this.maxMessage,
   });
+
+  /// Nombre de numéros choisis au plus (`null` : sans limite). À 1, choisir
+  /// un autre numéro remplace le premier ; au-delà, [maxMessage] s'affiche.
+  final int? maxSelection;
+  final String? maxMessage;
 
   final String? title;
   final String? confirmLabel;
@@ -31,6 +38,8 @@ class ContactPickerSheet extends StatefulWidget {
     String? title,
     String? confirmLabel,
     List<String> excludeNumbers = const [],
+    int? maxSelection,
+    String? maxMessage,
   }) {
     return showModalBottomSheet<List<String>>(
       context: context,
@@ -42,6 +51,8 @@ class ContactPickerSheet extends StatefulWidget {
         title: title,
         confirmLabel: confirmLabel,
         excludeNumbers: excludeNumbers,
+        maxSelection: maxSelection,
+        maxMessage: maxMessage,
       ),
     );
   }
@@ -95,14 +106,29 @@ class _ContactPickerSheetState extends State<ContactPickerSheet> {
     }
   }
 
+  /// Reste-t-il de la place pour un numéro de plus ? À une seule place, le
+  /// nouveau choix remplace l'ancien.
+  bool _placePourUnDePlus() {
+    final max = widget.maxSelection;
+    if (max == null || _selectedNumbers.length < max) return true;
+    if (max == 1) {
+      _selectedNumbers.clear();
+      return true;
+    }
+    final message = widget.maxMessage;
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+    return false;
+  }
+
   void _toggleNumber(String number) {
-    setState(() {
-      if (_selectedNumbers.contains(number)) {
-        _selectedNumbers.remove(number);
-      } else {
-        _selectedNumbers.add(number);
-      }
-    });
+    if (_selectedNumbers.contains(number)) {
+      setState(() => _selectedNumbers.remove(number));
+      return;
+    }
+    if (!_placePourUnDePlus()) return;
+    setState(() => _selectedNumbers.add(number));
   }
 
   void _addManualNumber() {
@@ -126,6 +152,7 @@ class _ContactPickerSheetState extends State<ContactPickerSheet> {
       _manualCtrl.clear();
       return;
     }
+    if (!_placePourUnDePlus()) return;
     setState(() {
       _selectedNumbers.add(number);
       _manualCtrl.clear();

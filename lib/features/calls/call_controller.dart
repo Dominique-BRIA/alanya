@@ -11,6 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/alanya_id_formatter.dart';
 import '../../core/appel_natif_prefs.dart';
+import '../../core/app_snackbar.dart';
 import '../../core/api_client.dart';
 import '../../core/noms_donnes.dart';
 import '../../core/call_permissions.dart';
@@ -485,6 +486,68 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Est-ce MOI qui ai fait venir cette personne ?
   bool jaiInvite(String userId) => _inviteParUserId[userId] == myUserId;
+
+  /// TROIS PERSONNES AU PLUS dans un appel ordinaire (23/12/2026, demande du
+  /// user) : A appelle B, l'un d'eux invite C, et le bouton « Inviter » se
+  /// grise chez TOUS. Quand quelqu'un sort, refuse ou ne répond pas, il
+  /// revient. `null` : pas de limite (appel de groupe). Le serveur la dit dans
+  /// `/api/calls` et `/accept`, et refuse de toute façon l'invitation de trop.
+  int? placesMax;
+
+  /// Les invitations qui sonnent encore, par invité, apprises par
+  /// `call_state "inviting"` — chez TOUS les participants, pas seulement chez
+  /// celui qui invite. Chacune s'oublie quand l'invité arrive, refuse, ou au
+  /// bout de [_invitationSonne] (même délai que le serveur).
+  final Map<String, Timer> _invitationsEnCours = {};
+  static const _invitationSonne = Duration(seconds: 45);
+
+  /// Invitations envoyées par moi dont le serveur n'a pas encore accusé
+  /// réception : le bouton se grise dès le choix, sans attendre l'aller-retour.
+  int _envoisSansAccuse = 0;
+  Timer? _minuteurEnvois;
+
+  /// Personnes dans l'appel ou qu'on y fait sonner, moi compris.
+  int get personnesDansLAppel {
+    final ids = <String>{...joinedParticipantIds, ..._invitationsEnCours.keys};
+    // Appel pas encore décroché : le correspondant qui sonne a sa place.
+    if (activeRole == ActiveCallRole.outgoing) ids.addAll(_initialMemberIds);
+    if (myUserId != null) ids.add(myUserId!);
+    return ids.length + _envoisSansAccuse;
+  }
+
+  /// Places encore libres, ou `null` si l'appel n'a pas de limite.
+  int? get placesLibres {
+    final max = placesMax;
+    if (max == null) return null;
+    final libres = max - personnesDansLAppel;
+    return libres < 0 ? 0 : libres;
+  }
+
+  /// Le bouton « Inviter » est-il actif ?
+  bool get peutInviter => activeCallId != null && (placesLibres ?? 1) > 0;
+
+  void _marquerInvitation(String userId) {
+    if (userId == myUserId || joinedParticipantIds.contains(userId)) return;
+    _invitationsEnCours.remove(userId)?.cancel();
+    _invitationsEnCours[userId] = Timer(_invitationSonne, () {
+      _invitationsEnCours.remove(userId);
+      notifyListeners();
+    });
+  }
+
+  void _oublierInvitation(String userId) {
+    _invitationsEnCours.remove(userId)?.cancel();
+  }
+
+  void _viderInvitations() {
+    for (final t in _invitationsEnCours.values) {
+      t.cancel();
+    }
+    _invitationsEnCours.clear();
+    _envoisSansAccuse = 0;
+    _minuteurEnvois?.cancel();
+    _minuteurEnvois = null;
+  }
 
   /// Le moteur média de l'appel : le mesh d'origine, ou le SFU de Cloudflare
   /// pour un groupe que le serveur a placé en SFU (07/11/2026). Le nom
@@ -996,6 +1059,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     activeConvId = convId;
     isGroupCall = started.isGroup;
     groupeDesLeDepart = started.isGroup;
+    placesMax = started.placesMax ?? (started.isGroup ? null : 3);
     moteurAppel = started.moteur;
     isCallInitiator = true;
     activePeerName = started.isGroup ? (started.groupName ?? title) : title;
@@ -1112,6 +1176,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     activeConvId = started.convId;
     isGroupCall = false;
     groupeDesLeDepart = false;
+    placesMax = started.placesMax ?? 3;
     moteurAppel = "mesh";
     isCallInitiator = true;
     activePeerName = title;
@@ -1346,6 +1411,9 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     _acceptationEnCours = null;
     isGroupCall = result.isGroup || inc.isGroup;
     groupeDesLeDepart = isGroupCall;
+    // D'après la CONVERSATION (`result`), pas d'après la sonnerie : un invité
+    // reçoit toujours `isGroup: true`, même dans un appel en tête-à-tête.
+    placesMax = result.placesMax ?? (result.isGroup ? null : 3);
     moteurAppel = result.moteur ?? inc.moteur;
     isCallInitiator = false;
     activeCallId = inc.callId; // activeCallId défini AVANT incoming = null
@@ -1443,6 +1511,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       final result = await _calls.accept(callId);
       isGroupCall = result.isGroup;
       groupeDesLeDepart = result.isGroup;
+      placesMax = result.placesMax ?? (result.isGroup ? null : 3);
       moteurAppel = result.moteur ?? "mesh";
       isCallInitiator = false;
       activeCallId = callId;
@@ -2013,6 +2082,8 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     activeRole = null;
     isGroupCall = false;
     groupeDesLeDepart = false;
+    placesMax = null;
+    _viderInvitations();
     moteurAppel = "mesh";
     isCallInitiator = false;
     participantNames.clear();
@@ -2400,8 +2471,15 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
   /// tous les participants dès qu'il décroche.
   void inviteToCall(String publicNumber) {
     final id = activeCallId;
-    if (id == null) return;
+    if (id == null || !peutInviter) return;
     isGroupCall = true; // devient un appel de groupe
+    _envoisSansAccuse++;
+    // Filet : un accusé perdu ne doit pas laisser le bouton grisé.
+    _minuteurEnvois?.cancel();
+    _minuteurEnvois = Timer(const Duration(seconds: 15), () {
+      _envoisSansAccuse = 0;
+      notifyListeners();
+    });
     _rt.callInvite(id, publicNumber);
     notifyListeners();
   }
@@ -2416,6 +2494,9 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
         return _trAppel('invite_already_in', "Ce correspondant est déjà dans l'appel");
       case "BLOCKED":
         return _trAppel('invite_blocked', "Ce correspondant vous a bloqué");
+      case "CALL_FULL":
+        return _trAppel('call_limit', "Appel limité à ${placesMax ?? 3} personnes",
+            {'n': '${placesMax ?? 3}'});
       default:
         return _trAppel('invite_failed', "Invitation impossible");
     }
@@ -2436,7 +2517,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     _pendingTransfer = true;
     _transferTargetId = null;
     lastError = null;
-    _rt.callInvite(id, publicNumber);
+    _rt.callInvite(id, publicNumber, transfert: true);
     _armTransferTimeout();
     notifyListeners();
   }
@@ -2626,6 +2707,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       participantNames[userId] = displayName;
     }
     final isNew = joinedParticipantIds.add(userId);
+    _oublierInvitation(userId);
     if (isNew) _demanderAnnonce(arrivee: true);
     // Invité = rejoint un appel en cours ET n'était pas un membre initial.
     if (joinedWhileOngoing && isNew && !_initialMemberIds.contains(userId)) {
@@ -3170,6 +3252,17 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
       // le broadcast `inviting` est perdu ou traité dans le mauvais ordre.
       final ok = e["ok"] == true;
       final userId = e["userId"] as String?;
+      if (!_pendingTransfer && _envoisSansAccuse > 0) {
+        _envoisSansAccuse--;
+        if (ok && userId != null) _marquerInvitation(userId);
+        // Une invitation refusée par le serveur se disait nulle part : celui
+        // qui invitait croyait que ça sonnait.
+        if (!ok) {
+          final texte = _inviteErrorText(e["reason"] as String?);
+          WidgetsBinding.instance.addPostFrameCallback((_) => showAppSnackBar(texte));
+        }
+        notifyListeners();
+      }
       if (_pendingTransfer) {
         if (ok && userId != null && userId != myUserId) {
           _transferTargetId = userId;
@@ -3316,7 +3409,17 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
         if (userId != null && fromUserId != null) {
           _inviteParUserId[userId] = fromUserId;
         }
+        // Une place est prise, chez tout le monde (limite de 3 personnes).
+        if (userId != null && callId == activeCallId) {
+          _marquerInvitation(userId);
+          notifyListeners();
+        }
       } else if (state == "left" || state == "declined") {
+        // L'invité refuse ou part : sa place se libère.
+        if (userId != null && userId != myUserId && _invitationsEnCours.containsKey(userId)) {
+          _oublierInvitation(userId);
+          notifyListeners();
+        }
         // Notre propre départ est géré localement dans hangUp — sauf s'il vient
         // d'un autre appareil qui a refusé l'appel pendant qu'on sonne.
         if (userId == myUserId) {

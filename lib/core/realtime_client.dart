@@ -473,10 +473,13 @@ class RealtimeClient extends ChangeNotifier {
       });
 
   /// Invite un utilisateur (par son numéro public) dans un appel en cours.
-  void callInvite(String callId, String publicNumber) => _send({
+  /// [transfert] : l'invité remplacera celui qui transfère ; le serveur ne
+  /// le compte pas dans la limite de trois personnes (23/12/2026).
+  void callInvite(String callId, String publicNumber, {bool transfert = false}) => _send({
         "type": "call_invite",
         "callId": callId,
         "publicNumber": publicNumber,
+        if (transfert) "transfert": true,
       });
 
   /// Touche tapée dans le menu d'un standard (centre d'appels).

@@ -1631,11 +1631,14 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
       required String libelle,
       required VoidCallback onTap,
       bool actif = false,
+      bool grise = false,
     }) =>
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 5),
-            child: Material(
+            child: Opacity(
+             opacity: grise ? 0.38 : 1,
+             child: Material(
               color: actif
                   ? AlanyaColors.terracottaDark.withValues(alpha: 0.18)
                   : AlanyaColors.terracottaLight.withValues(alpha: 0.13),
@@ -1661,6 +1664,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                   ]),
                 ),
               ),
+             ),
             ),
           ),
         );
@@ -1737,6 +1741,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
           secondaire(
             icone: Icons.person_add_alt_1,
             libelle: tr(context, 'invite'),
+            grise: !cc.peutInviter,
             onTap: () => _invite(cc),
           ),
           secondaire(
@@ -2217,6 +2222,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
           _controlBtn(
             icon: Icons.person_add_alt_1,
             active: false,
+            grise: !cc.peutInviter,
             label: tr(context, 'invite'),
             onPressed: () => _invite(cc),
           ),
@@ -2373,12 +2379,26 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
   }
 
   Future<void> _invite(CallController cc) async {
+    // Appel complet (trois personnes au plus, 23/12/2026) : le bouton est
+    // grisé, et le toucher dit pourquoi au lieu de ne rien faire.
+    final limite = tr(context, 'call_limit', {'n': '${cc.placesMax ?? 3}'});
+    if (!cc.peutInviter) {
+      showAppSnackBar(limite);
+      return;
+    }
     final numbers = await ContactPickerSheet.show(
       context,
       title: tr(context, 'invite_to_call'),
       confirmLabel: tr(context, 'invite'),
+      maxSelection: cc.placesLibres,
+      maxMessage: limite,
     );
     if (numbers == null || numbers.isEmpty || !mounted) return;
+    // La place a pu être prise pendant le choix, par un autre participant.
+    if (!cc.peutInviter) {
+      showAppSnackBar(limite);
+      return;
+    }
     for (final n in numbers) {
       cc.inviteToCall(n);
     }
@@ -2436,7 +2456,15 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
     required String label,
     required VoidCallback onPressed,
     double taille = 56,
+    bool grise = false,
   }) {
+    if (grise) {
+      return Opacity(
+        opacity: 0.38,
+        child: _controlBtn(
+            icon: icon, active: active, label: label, onPressed: onPressed, taille: taille),
+      );
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
