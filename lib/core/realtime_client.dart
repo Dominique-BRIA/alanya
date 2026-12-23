@@ -581,6 +581,22 @@ class RealtimeClient extends ChangeNotifier {
         "media": media,
       });
 
+  /// L'organisateur coupe TOUS les micros (`audio`) ou TOUTES les caméras
+  /// (`video`) — 23/12/2026. Le serveur relit l'organisateur.
+  void meetingMuteAll(int meetingId, String media) => _send({
+        "type": "meeting_mute_all",
+        "meetingId": meetingId,
+        "media": media,
+      });
+
+  /// Demande (`allumee: true`) ou rend une place de caméra : quatre au plus
+  /// dans une réunion (23/12/2026).
+  void meetingCamera(int meetingId, bool allumee) => _send({
+        "type": "meeting_camera",
+        "meetingId": meetingId,
+        "allumee": allumee,
+      });
+
   void disconnect() {
     _reconnectTimer?.cancel();
     _pingTimer?.cancel();

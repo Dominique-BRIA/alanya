@@ -89,6 +89,28 @@ class MeetingController extends ChangeNotifier {
   final StreamController<MeetingCoupure> _coupures =
       StreamController<MeetingCoupure>.broadcast();
 
+  /// QUATRE CAMÉRAS OUVERTES AU PLUS (23/12/2026, demande du user). On entre
+  /// caméra coupée ; l'allumer DEMANDE une place au serveur, et la caméra ne
+  /// s'ouvre qu'à sa réponse. [_camerasOuvertes] : qui filme, d'après lui
+  /// (moi compris). [camerasConnues] reste faux tant que le serveur n'a rien
+  /// dit (serveur plus ancien) : on ne bride alors rien.
+  final Set<String> _camerasOuvertes = {};
+  bool camerasConnues = false;
+  int camerasMax = 4;
+
+  /// J'attends la réponse du serveur à ma demande de caméra.
+  bool demandeCamera = false;
+
+  /// Sa caméra est-elle ouverte ? Sans liste du serveur, on suppose que oui.
+  bool cameraOuverte(String peerId) =>
+      !camerasConnues || _camerasOuvertes.contains(peerId);
+
+  /// La salle a déjà ses quatre caméras : vrai si c'est l'organisateur qui
+  /// demande (il est alors invité à couper d'abord celle d'un participant).
+  Stream<bool> get camerasPleines => _camerasPleines.stream;
+  final StreamController<bool> _camerasPleines =
+      StreamController<bool>.broadcast();
+
   /// Refus d'entrée prononcé par le serveur : salle pleine, réunion terminée,
   /// invitation absente.
   ///
@@ -523,6 +545,14 @@ class MeetingController extends ChangeNotifier {
             onPeerLost: _onPeerLost,
           );
     await _mesh!.ensureLocal();
+    // ON ENTRE CAMÉRA COUPÉE (23/12/2026) : la piste est ouverte mais éteinte,
+    // l'allumer ne demandera aucune renégociation. Voir [toggleCamera].
+    if (isVideo) {
+      isCameraOff = true;
+      _mesh?.localStream?.getVideoTracks().forEach((track) {
+        track.enabled = false;
+      });
+    }
     _parole.demarrer(() async => _mesh?.niveauxAudio(DetecteurParole.moi));
 
     /*
@@ -669,11 +699,101 @@ class MeetingController extends ChangeNotifier {
   }
 
   /// Toggle caméra.
+  ///
+  /// Quatre caméras au plus (23/12/2026) : ALLUMER demande une place au
+  /// serveur et n'ouvre la caméra qu'à son accord ([_handleMeetingCamera]).
+  /// ÉTEINDRE rend la place tout de suite.
   void toggleCamera() {
-    isCameraOff = !isCameraOff;
+    final id = activeMeetingId;
+    if (isCameraOff && id != null && camerasConnues) {
+      if (demandeCamera) return;
+      demandeCamera = true;
+      _rt.meetingCamera(id, true);
+      notifyListeners();
+      return;
+    }
+    if (!isCameraOff && id != null && camerasConnues) {
+      _rt.meetingCamera(id, false);
+    }
+    _poseCamera(allumee: isCameraOff);
+  }
+
+  /// Allume ou éteint vraiment ma piste vidéo, et l'annonce aux autres.
+  void _poseCamera({required bool allumee}) {
+    isCameraOff = !allumee;
     _mesh?.localStream?.getVideoTracks().forEach((track) {
-      track.enabled = !isCameraOff;
+      track.enabled = allumee;
     });
+    _broadcastState();
+    notifyListeners();
+  }
+
+  /// L'ORGANISATEUR COUPE TOUS LES MICROS (`audio`) OU TOUTES LES CAMÉRAS
+  /// (`video`), 23/12/2026. Chacun peut se rallumer ensuite ; le serveur
+  /// vérifie que c'est bien l'organisateur, et le garde lui-même allumé.
+  void couperTout(String media) {
+    final id = activeMeetingId;
+    if (id == null || !jeSuisOrganisateur) return;
+    if (media != "audio" && media != "video") return;
+    _rt.meetingMuteAll(id, media);
+  }
+
+  /// La liste des caméras ouvertes, envoyée par le serveur à mon entrée.
+  void _handleMeetingCameras(Map<String, dynamic> e) {
+    if (e["meetingId"] != activeMeetingId) return;
+    final ids = (e["userIds"] as List?)?.cast<String>() ?? const <String>[];
+    camerasConnues = true;
+    camerasMax = (e["max"] as num?)?.toInt() ?? 4;
+    _camerasOuvertes
+      ..clear()
+      ..addAll(ids);
+    final moi = myUserId;
+    if (!isCameraOff && moi != null) {
+      // Reconnexion caméra ouverte : la place s'est rendue quand la socket est
+      // tombée, on la redemande.
+      _camerasOuvertes.add(moi);
+      final id = activeMeetingId;
+      if (id != null) _rt.meetingCamera(id, true);
+    }
+    notifyListeners();
+  }
+
+  /// Une caméra s'ouvre ou se ferme dans la salle.
+  void _handleMeetingCamera(Map<String, dynamic> e) {
+    if (e["meetingId"] != activeMeetingId) return;
+    final userId = e["userId"] as String?;
+    if (userId == null) return;
+    final allumee = e["allumee"] == true;
+    camerasConnues = true;
+    if (allumee) {
+      _camerasOuvertes.add(userId);
+    } else {
+      _camerasOuvertes.remove(userId);
+    }
+    if (userId == myUserId) {
+      demandeCamera = false;
+      // Place accordée : la caméra s'ouvre. Place retirée (l'organisateur a
+      // coupé ma caméra) : elle s'éteint, on ne filme pas sans place.
+      if (allumee && isCameraOff) {
+        _poseCamera(allumee: true);
+        return;
+      }
+      if (!allumee && !isCameraOff) {
+        _poseCamera(allumee: false);
+        return;
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Plus de place : quatre caméras sont déjà ouvertes.
+  void _handleCameraRefusee(Map<String, dynamic> e) {
+    if (e["meetingId"] != activeMeetingId) return;
+    demandeCamera = false;
+    camerasMax = (e["max"] as num?)?.toInt() ?? camerasMax;
+    if (!_camerasPleines.isClosed) {
+      _camerasPleines.add(e["organisateur"] == true);
+    }
     notifyListeners();
   }
 
@@ -917,6 +1037,16 @@ class MeetingController extends ChangeNotifier {
       case "meeting_mute":
         _handleMeetingMute(e);
         break;
+      // Quatre caméras au plus (23/12/2026).
+      case "meeting_cameras":
+        _handleMeetingCameras(e);
+        break;
+      case "meeting_camera":
+        _handleMeetingCamera(e);
+        break;
+      case "meeting_camera_refusee":
+        _handleCameraRefusee(e);
+        break;
       // Le nom du verbe est celui que porte `VERBE_COMPOSITION` dans le backend
       // (`src/lib/salle-temps-reel.ts`) ; c'est la seule source à suivre s'il
       // change. Ce `switch` FILTRE, exactement comme la liste des types côté
@@ -1133,6 +1263,7 @@ class MeetingController extends ChangeNotifier {
     _participantNames.remove(userId);
     _participantAvatars.remove(userId);
     _connectedPeerIds.remove(userId);
+    _camerasOuvertes.remove(userId);
     _peerMuted.remove(userId);
     _raisedHands.remove(userId);
     // Le présentateur s'en va : le serveur annonce lui-même la fin de son
@@ -1463,6 +1594,9 @@ class MeetingController extends ChangeNotifier {
     activeObjet = null;
     isMuted = false;
     isCameraOff = false;
+    _camerasOuvertes.clear();
+    camerasConnues = false;
+    demandeCamera = false;
     connectedSince = null;
     plannedDurationSec = 0;
     organiserId = null;
@@ -1500,6 +1634,7 @@ class MeetingController extends ChangeNotifier {
     _ticker?.cancel();
     _alertes.close();
     _coupures.close();
+    _camerasPleines.close();
     _refus.close();
     _exclusions.close();
     _compositions.close();

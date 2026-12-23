@@ -57,6 +57,38 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   StreamSubscription<MeetingCoupure>? _coupuresSub;
   StreamSubscription<MeetingRefus>? _refusSub;
   StreamSubscription<void>? _exclusionSub;
+  StreamSubscription<bool>? _camerasPleinesSub;
+
+  /// La vidéo qu'on a touchée pour l'agrandir (23/12/2026), ou nul.
+  String? _agrandi;
+
+  /// Quand chacun a parlé pour la dernière fois : ceux qui parlent remontent
+  /// en haut de la grille et y restent visibles (23/12/2026).
+  final Map<String, DateTime> _derniereParole = {};
+
+  /// Cartes affichées au plus : au-delà, la neuvième case ouvre la liste.
+  static const _cartesMax = 8;
+
+  /// Les autres participants, ceux qui parlent ou viennent de parler d'abord,
+  /// puis les autres dans leur ordre d'arrivée.
+  List<String> _ordreDistants(MeetingController ctrl) {
+    final ids = ctrl.peerIds;
+    final maintenant = DateTime.now();
+    for (final id in ids) {
+      if (ctrl.parle(id)) _derniereParole[id] = maintenant;
+    }
+    _derniereParole.removeWhere((id, _) => !ids.contains(id));
+    final rang = {for (var i = 0; i < ids.length; i++) ids[i]: i};
+    final tries = [...ids]..sort((a, b) {
+        final pa = _derniereParole[a];
+        final pb = _derniereParole[b];
+        if (pa != null && pb != null) return pb.compareTo(pa);
+        if (pa != null) return -1;
+        if (pb != null) return 1;
+        return rang[a]!.compareTo(rang[b]!);
+      });
+    return tries;
+  }
 
   /// Le contrôleur, retenu dès que les dépendances sont prêtes.
   ///
@@ -190,6 +222,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     _refusSub ??= context.read<MeetingController>().refus.listen(_onRefus);
     _exclusionSub ??=
         context.read<MeetingController>().exclusions.listen((_) => _onExclu());
+    _camerasPleinesSub ??= context
+        .read<MeetingController>()
+        .camerasPleines
+        .listen(_onCamerasPleines);
   }
 
   /// L'organisateur m'a exclu : la salle se referme, et on dit pourquoi.
@@ -256,6 +292,20 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   /// Aucun bouton pour se rallumer : celui des contrôles est juste en dessous et
   /// n'a pas été verrouillé. En proposer un second ferait croire à une faveur
   /// que l'on accorde, alors que le droit n'a jamais été retiré.
+  /// Quatre caméras sont déjà ouvertes : on le dit, et à l'organisateur ce
+  /// qu'il peut faire.
+  void _onCamerasPleines(bool organisateur) {
+    if (!mounted) return;
+    final n = '${context.read<MeetingController>().camerasMax}';
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text(tr(context, organisateur ? 'meet_cams_full_host' : 'meet_cams_full',
+          {'n': n})),
+      duration: const Duration(seconds: 5),
+    ));
+  }
+
   void _onCoupure(MeetingCoupure c) {
     if (!mounted) return;
     final par = c.parNom ?? tr(context, 'meet_the_organizer');
@@ -458,6 +508,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     _coupuresSub?.cancel();
     _refusSub?.cancel();
     _exclusionSub?.cancel();
+    _camerasPleinesSub?.cancel();
     // L'écran disparaît : le bandeau global reprend si la réunion continue.
     // On ne quitte PAS la réunion ici — c'est le rôle du bouton rouge.
     _signaleSalleVisible(false);
@@ -754,15 +805,18 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           return _buildPresentation(ctrl, presentateurId, fluxPresente);
         }
 
-        final remoteIds = ctrl.remoteStreams.keys.toList();
-        final remoteCount = remoteIds.length;
         // Participants présents (source de vérité = liste des IDs connectés), y
-        // compris ceux dont le flux n'est pas encore négocié : on leur réserve
-        // une case avec un avatar en attendant.
-        final pending = ctrl.peerIds
-            .where((id) => !ctrl.remoteStreams.containsKey(id))
-            .toList();
-        final total = 1 + remoteCount + pending.length;
+        // compris ceux dont le flux n'est pas encore négocié : une case avec un
+        // avatar en attendant. Ceux qui parlent d'abord (23/12/2026).
+        final ordre = _ordreDistants(ctrl);
+        final total = 1 + ordre.length;
+
+        // UNE VIDÉO TOUCHÉE S'AGRANDIT (23/12/2026). Elle repart si son
+        // auteur quitte la salle.
+        final agrandi = _agrandi;
+        if (agrandi != null && ordre.contains(agrandi)) {
+          return _buildAgrandi(ctrl, agrandi, ordre);
+        }
 
         if (total <= 1) {
           // Seul dans la réunion
@@ -779,11 +833,11 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           );
         }
 
-        if (total == 2 && remoteCount == 1) {
+        if (total == 2) {
           // 1v1 : local en petit coin, remote en grand
           return Stack(
             children: [
-              Positioned.fill(child: _remoteVideoSingle()),
+              Positioned.fill(child: _remoteVideoTile(ordre.first)),
               Positioned(
                 right: 16,
                 top: 16,
@@ -795,14 +849,22 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           );
         }
 
-        // Grille. Les tuiles sont ordonnées : soi, les flux distants, puis les
-        // participants en attente de média (avatar).
-        final cols = total <= 4 ? 2 : 3;
-        final rows = (total / cols).ceil();
+        // Grille : soi, puis les autres, ceux qui parlent en tête. HUIT
+        // CARTES AU PLUS (23/12/2026) : au-delà, la neuvième case dit combien
+        // d'autres et ouvre la liste de tous les participants.
+        final deborde = total > _cartesMax;
+        final visibles = deborde ? ordre.take(_cartesMax - 1).toList() : ordre;
+        final cases = visibles.length + 1 + (deborde ? 1 : 0);
+        final cols = cases <= 4 ? 2 : 3;
+        final rows = (cases / cols).ceil();
         final tiles = <Widget>[
           _localVideo(isLarge: false),
-          ...remoteIds.map(_remoteVideoTile),
-          ...pending.map((id) => _remoteVideoTile(id)),
+          for (final id in visibles)
+            GestureDetector(
+              onTap: () => setState(() => _agrandi = id),
+              child: _remoteVideoTile(id),
+            ),
+          if (deborde) _caseAutres(total - _cartesMax, rond: false),
         ];
         return GridView.builder(
           padding: const EdgeInsets.all(8),
@@ -954,7 +1016,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
         partage: false,
         me: true,
       ),
-      for (final id in ctrl.peerIds)
+      // Ceux qui parlent d'abord, et HUIT CARTES AU PLUS : la neuvième ouvre
+      // la liste (23/12/2026).
+      for (final id in _ordreDistants(ctrl).take(
+          1 + ctrl.peerIds.length > _cartesMax ? _cartesMax - 1 : ctrl.peerIds.length))
         (
           id: id,
           name: ctrl.participantNames[id] ?? tr(context, 'meet_participant'),
@@ -973,7 +1038,8 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           spacing: 28,
           runSpacing: 28,
           alignment: WrapAlignment.center,
-          children: entries.map((e) {
+          children: [
+            ...entries.map((e) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1051,9 +1117,136 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                   ),
               ],
             );
-          }).toList(),
+          }),
+            if (1 + ctrl.peerIds.length > _cartesMax)
+              _caseAutres(1 + ctrl.peerIds.length - _cartesMax, rond: true),
+          ],
         ),
       ),
+    );
+  }
+
+  /// La case « Autres participants (N) » : elle ouvre la liste complète.
+  Widget _caseAutres(int n, {required bool rond}) {
+    final libelle = tr(context, 'meet_others', {'n': '$n'});
+    if (rond) {
+      return GestureDetector(
+        onTap: _showParticipants,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 88,
+              height: 88,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Text('+$n',
+                  style: const TextStyle(
+                      color: Colors.white, fontSize: 24, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 96,
+              child: Text(libelle,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ),
+          ],
+        ),
+      );
+    }
+    return Material(
+      color: Colors.white.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _showParticipants,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.people_outline, color: Colors.white, size: 28),
+              const SizedBox(height: 6),
+              Text('+$n',
+                  style: const TextStyle(
+                      color: Colors.white, fontSize: 22, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(libelle,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    style: const TextStyle(color: Colors.white70, fontSize: 11)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Une vidéo agrandie : elle prend l'écran, les autres défilent dessous.
+  /// Toucher le grand cadre (ou la croix) revient à la grille ; toucher une
+  /// vignette du bas l'agrandit à son tour.
+  Widget _buildAgrandi(MeetingController ctrl, String id, List<String> ordre) {
+    final autres = ordre.where((x) => x != id).toList();
+    return Column(
+      children: [
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                GestureDetector(
+                  onTap: () => setState(() => _agrandi = null),
+                  child: _remoteVideoTile(id),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: IconButton.filledTonal(
+                    tooltip: tr(context, 'meet_reduce'),
+                    icon: const Icon(Icons.close_fullscreen),
+                    onPressed: () => setState(() => _agrandi = null),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 96,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            children: [
+              SizedBox(
+                width: 124,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: _localVideo(isLarge: false),
+                ),
+              ),
+              for (final autre in autres)
+                SizedBox(
+                  width: 124,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: GestureDetector(
+                      onTap: () => setState(() => _agrandi = autre),
+                      child: _remoteVideoTile(autre),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1096,17 +1289,6 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     );
   }
 
-  Widget _remoteVideoSingle() {
-    final ctrl = context.watch<MeetingController>();
-    final streams = ctrl.remoteStreams;
-    if (streams.isEmpty) return const SizedBox.shrink();
-    final entry = streams.entries.first;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(0),
-      child: RTCVideoRendererObject(stream: entry.value),
-    );
-  }
-
   Widget _remoteVideoTile(String peerId) {
     final ctrl = context.watch<MeetingController>();
     final stream = ctrl.remoteStreams[peerId];
@@ -1118,7 +1300,9 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     // trancher : celui qui n'a pas le grand cadre garde sa vignette, mais son
     // écran y reste montré en entier, pas rogné comme un visage.
     final partage = ctrl.isSharingScreen(peerId);
-    final hasVideo = stream != null;
+    // Quatre caméras au plus (23/12/2026) : une caméra fermée d'après le
+    // serveur montre la photo, pas une image noire.
+    final hasVideo = stream != null && (partage || ctrl.cameraOuverte(peerId));
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
@@ -1265,7 +1449,12 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
               if (ctrl.activeIsVideo)
                 _controlButton(
                   icon: ctrl.isCameraOff ? Icons.videocam_off : Icons.videocam,
-                  label: ctrl.isCameraOff ? tr(context, 'camera_off') : tr(context, 'meet_camera'),
+                  // Quatre caméras au plus : on attend l'accord du serveur.
+                  label: ctrl.demandeCamera
+                      ? tr(context, 'meet_cam_asking')
+                      : ctrl.isCameraOff
+                          ? tr(context, 'camera_off')
+                          : tr(context, 'meet_camera'),
                   isActive: !ctrl.isCameraOff,
                   onTap: ctrl.toggleCamera,
                 ),
@@ -1295,6 +1484,28 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                 isActive: ctrl.myHandRaised,
                 onTap: ctrl.toggleHandRaised,
               ),
+              // L'ORGANISATEUR COUPE TOUT LE MONDE (23/12/2026). Chacun peut
+              // se rallumer ensuite ; lui garde son micro et sa caméra.
+              if (ctrl.jeSuisOrganisateur)
+                _controlButton(
+                  icon: Icons.voice_over_off,
+                  label: tr(context, 'meet_mute_all'),
+                  isActive: true,
+                  onTap: () {
+                    ctrl.couperTout("audio");
+                    showAppSnackBar(tr(context, 'meet_mute_all_done'));
+                  },
+                ),
+              if (ctrl.jeSuisOrganisateur && widget.isVideo)
+                _controlButton(
+                  icon: Icons.videocam_off_outlined,
+                  label: tr(context, 'meet_cams_off_all'),
+                  isActive: true,
+                  onTap: () {
+                    ctrl.couperTout("video");
+                    showAppSnackBar(tr(context, 'meet_cams_off_all_done'));
+                  },
+                ),
               // Quitter
               _controlButton(
                 icon: Icons.call_end,
@@ -1343,8 +1554,15 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
             child: Icon(icon, color: iconColor, size: 26),
           ),
           const SizedBox(height: 6),
-          Text(label,
-              style: const TextStyle(color: Colors.white70, fontSize: 11)),
+          // Largeur bornée : « Couper tous les micros » passe sur deux lignes
+          // au lieu d'écarter toute la barre.
+          SizedBox(
+            width: 76,
+            child: Text(label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                style: const TextStyle(color: Colors.white70, fontSize: 11)),
+          ),
         ],
       ),
     );
