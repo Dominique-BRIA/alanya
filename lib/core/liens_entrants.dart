@@ -9,7 +9,8 @@ import 'lien_alanya.dart';
 /// lien reçu sur WhatsApp, Facebook…).
 ///
 /// Android les confie à l'application grâce au filtre d'intention du manifeste
-/// et à `https://alanyavox.com/.well-known/assetlinks.json`.
+/// et à `https://web.alanya.cloud/.well-known/assetlinks.json` (et l'ancien
+/// hôte alanyavox.com, toujours accepté pour les liens déjà partagés).
 ///
 /// 🔴 ABONNEMENT DÈS LE LANCEMENT, CONSOMMATION PLUS TARD. `app_links` ne
 /// rejoue le lien de démarrage qu'au PREMIER abonné, une seule fois, et un

@@ -6,12 +6,12 @@ import 'package:alanya/core/lien_alanya.dart';
 void main() {
   group('fabrication', () {
     test('le lien de profil porte l\'ID brut, sans espaces', () {
-      expect(lienProfil('82 31 21 87'), 'https://alanyavox.com/u/82312187');
+      expect(lienProfil('82 31 21 87'), 'https://web.alanya.cloud/u/82312187');
     });
     test('le lien d\'invitation porte le jeton', () {
       expect(
         lienInvitation('AbCdEfGhIjKlMnOpQrStUv'),
-        'https://alanyavox.com/i/AbCdEfGhIjKlMnOpQrStUv',
+        'https://web.alanya.cloud/i/AbCdEfGhIjKlMnOpQrStUv',
       );
     });
   });
@@ -45,6 +45,18 @@ void main() {
         const CibleProfil('6045'),
       );
     });
+    test('ancien hôte alanyavox.com : toujours lu (liens déjà partagés)', () {
+      expect(
+        analyserLienAlanya('https://alanyavox.com/u/82312187'),
+        const CibleProfil('82312187'),
+      );
+    });
+    test('nouvel hôte web.alanya.cloud', () {
+      expect(
+        analyserLienAlanya('https://web.alanya.cloud/u/82312187'),
+        const CibleProfil('82312187'),
+      );
+    });
     test('www, http et barre finale tolérés', () {
       expect(
         analyserLienAlanya('http://www.alanyavox.com/u/82312187/'),
@@ -61,6 +73,8 @@ void main() {
       '12345678901', // trop long
       'https://exemple.com/u/82312187', // autre domaine
       'https://alanyavox.com.pirate.io/u/82312187', // domaine imité
+      'https://web.alanya.cloud.pirate.io/u/82312187', // domaine imité
+      'https://api.alanya.cloud/u/82312187', // le serveur, pas l'hôte des liens
       'https://alanyavox.com/webapp/', // page à nous, mais pas un lien
       'https://alanyavox.com/u/82a12187',
       'https://alanyavox.com/u/82312187/extra',

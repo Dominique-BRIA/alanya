@@ -10,7 +10,7 @@ void main() {
     const code = 'AbCdEfGhIjKlMnOpQrStUv';
 
     test('fabriqué puis relu : la même cible', () {
-      expect(lienGroupe(code), 'https://alanyavox.com/g/$code');
+      expect(lienGroupe(code), 'https://web.alanya.cloud/g/$code');
       expect(analyserLienAlanya(lienGroupe(code)), const CibleGroupe(code));
     });
 

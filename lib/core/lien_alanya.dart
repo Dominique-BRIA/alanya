@@ -4,7 +4,7 @@ import 'alanya_id_formatter.dart';
 ///
 /// Un QR qui ne contient que le numéro (`82312187`) ne fait RIEN quand on le
 /// scanne avec l'appareil photo du téléphone : il s'affiche comme du texte.
-/// Un lien `https://alanyavox.com/u/82312187`, lui, est ouvert par le
+/// Un lien `https://web.alanya.cloud/u/82312187`, lui, est ouvert par le
 /// téléphone — dans l'application si elle est installée (liens d'application
 /// Android), sur la page web sinon.
 ///
@@ -26,7 +26,20 @@ import 'alanya_id_formatter.dart';
 /// le manifeste Android déclare ce même hôte pour ouvrir l'application, et un
 /// `--dart-define=API_URL` de test produirait sinon des QR que le téléphone
 /// ne reconnaît plus.
-const String hoteLiensAlanya = 'alanyavox.com';
+///
+/// web.alanya.cloud depuis le 23/12/2026 (décision du user : alanyavox.com peut
+/// être abandonné à tout moment). Son nginx relaie /u/, /i/ et le fichier de
+/// vérification Android jusqu'au serveur ; /g/ y est la page du site.
+const String hoteLiensAlanya = 'web.alanya.cloud';
+
+/// Les hôtes ACCEPTÉS à la lecture : le nouveau, plus l'ancien, pour que les
+/// liens et les QR déjà partagés continuent d'ouvrir l'application. Le
+/// manifeste Android déclare ces mêmes hôtes.
+const Set<String> hotesLiensAcceptes = {
+  hoteLiensAlanya,
+  'alanyavox.com',
+  'www.alanyavox.com',
+};
 
 /// Le lien du QR permanent d'un compte.
 String lienProfil(String publicNumber) =>
@@ -111,7 +124,7 @@ CibleLien? analyserLienAlanya(String brut) {
   if (uri == null) return null;
   if (uri.scheme != 'https' && uri.scheme != 'http') return null;
   final hote = uri.host.toLowerCase();
-  if (hote != hoteLiensAlanya && hote != 'www.$hoteLiensAlanya') return null;
+  if (!hotesLiensAcceptes.contains(hote)) return null;
 
   final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
   if (segments.length != 2) return null;

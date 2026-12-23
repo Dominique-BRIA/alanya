@@ -161,19 +161,26 @@
             </intent-filter>
             <!-- Liens Alanya : le QR du profil (/u/<ID>) et l'invitation à
                  usage unique (/i/<jeton>) ouvrent l'application au lieu du
-                 navigateur. `autoVerify` : Android vérifie à l'installation
-                 que https://alanyavox.com/.well-known/assetlinks.json porte
+                 navigateur. `autoVerify` : Android vérifie à l'installation,
+                 POUR CHAQUE HÔTE, que https://<hôte>/.well-known/assetlinks.json
+                 porte
                  l'empreinte de la clé qui a signé l'APK — sans cette
                  vérification, il propose un choix « navigateur ou appli ».
                  ⚠️ Deux filtres séparés PAR CHEMIN plutôt qu'un seul : un
                  filtre unique déclarant tout l'hôte ferait aussi intercepter
                  /webapp/ et les pages du site par l'application. -->
+            <!-- Deux hôtes (23/12/2026) : web.alanya.cloud, que fabriquent
+                 désormais l'application et le serveur, et alanyavox.com, pour
+                 les liens déjà partagés. Chacun est vérifié à part. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https"
                       android:host="alanyavox.com"
+                      android:pathPrefix="/u/"/>
+                <data android:scheme="https"
+                      android:host="web.alanya.cloud"
                       android:pathPrefix="/u/"/>
             </intent-filter>
             <intent-filter android:autoVerify="true">
@@ -183,6 +190,9 @@
                 <data android:scheme="https"
                       android:host="alanyavox.com"
                       android:pathPrefix="/i/"/>
+                <data android:scheme="https"
+                      android:host="web.alanya.cloud"
+                      android:pathPrefix="/i/"/>
             </intent-filter>
             <!-- Le lien (et le QR) d'un groupe, 18/11/2026. -->
             <intent-filter android:autoVerify="true">
@@ -191,6 +201,9 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https"
                       android:host="alanyavox.com"
+                      android:pathPrefix="/g/"/>
+                <data android:scheme="https"
+                      android:host="web.alanya.cloud"
                       android:pathPrefix="/g/"/>
             </intent-filter>
             <!-- PARTAGER VERS ALANYA (07/10/2026, demande du user). Alanya
