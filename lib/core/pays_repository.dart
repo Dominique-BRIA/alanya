@@ -23,21 +23,6 @@ class Pays {
         iso2: j["iso2"] as String?,
         prefix: j["prefix"] as String? ?? "",
       );
-
-  /// Le drapeau, dérivé du code ISO plutôt que stocké.
-  ///
-  /// Les 26 lettres A–Z ont un équivalent « indicateur régional » en Unicode
-  /// (U+1F1E6…U+1F1FF) : deux d'entre eux accolés forment le drapeau du pays.
-  /// « CM » donne donc 🇨🇲 sans qu'aucun drapeau ne soit stocké nulle part, et
-  /// un pays ajouté en base apparaît avec le sien sans toucher à l'application.
-  String get drapeau {
-    final code = (iso2 ?? "").toUpperCase();
-    if (code.length != 2) return "";
-    const base = 0x1F1E6; // 🇦
-    final a = code.codeUnitAt(0), b = code.codeUnitAt(1);
-    if (a < 65 || a > 90 || b < 65 || b > 90) return "";
-    return String.fromCharCodes([base + (a - 65), base + (b - 65)]);
-  }
 }
 
 /// Accès à la table de référence des pays.

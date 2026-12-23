@@ -9,6 +9,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../theme/alanya_theme.dart';
 import '../../../widgets/back_app_bar.dart';
 import '../../../widgets/dialogue_mot_de_passe.dart';
+import '../../../widgets/drapeau_pays.dart';
 import '../../account/account_repository.dart';
 import '../../auth/auth_repository.dart';
 import 'numero_screen.dart';
@@ -155,15 +156,33 @@ class _PaysMobileScreenState extends State<PaysMobileScreen> {
                     initialValue: _idPays,
                     isExpanded: true,
                     decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.public_outlined),
+                      // Le drapeau du pays choisi à la place du globe
+                      // (23/12/2026) ; le globe reste tant que rien n'est choisi.
+                      prefixIcon: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: DrapeauPays(
+                          _pays
+                              .where((p) => p.idPays == _idPays)
+                              .firstOrNull
+                              ?.iso2,
+                        ),
+                      ),
+                      prefixIconConstraints:
+                          const BoxConstraints(minWidth: 48, minHeight: 24),
                       helperText: tr(context, 'country_no_phone_change'),
                       helperMaxLines: 2,
                     ),
                     items: _pays
                         .map((p) => DropdownMenuItem(
                               value: p.idPays,
-                              child: Text("${p.libelle}  (${p.prefix})",
-                                  overflow: TextOverflow.ellipsis),
+                              child: Row(children: [
+                                DrapeauPays(p.iso2),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Text("${p.libelle}  (${p.prefix})",
+                                      overflow: TextOverflow.ellipsis),
+                                ),
+                              ]),
                             ))
                         .toList(),
                     onChanged: _envoiPays

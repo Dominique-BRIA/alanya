@@ -25,6 +25,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _emailCtrl = TextEditingController();
   bool _loading = false;
 
+  /// La case « J'accepte les conditions… » (23/12/2026). Décochée au départ :
+  /// l'accord doit être un geste, pas un état par défaut.
+  bool _conditionsAcceptees = false;
+
+  /// On a tenté de continuer sans cocher : le message s'affiche sous la case.
+  bool _erreurConditions = false;
+
+  /// Vrai si la case est cochée ; sinon, montre pourquoi on ne continue pas.
+  bool _conditionsOk() {
+    if (_conditionsAcceptees) return true;
+    setState(() => _erreurConditions = true);
+    return false;
+  }
+
   @override
   void dispose() {
     _emailCtrl.dispose();
@@ -32,7 +46,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    final formulaireOk = _formKey.currentState!.validate();
+    if (!_conditionsOk() || !formulaireOk) return;
     setState(() => _loading = true);
     final email = _emailCtrl.text.trim();
     try {
@@ -72,6 +87,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   /// savoir quand l'inscription est réellement terminée — le mot de passe posé
   /// et la session obtenue.
   Future<void> _sansEmail() async {
+    // Les conditions valent pour les deux chemins d'inscription.
+    if (!_conditionsOk()) return;
     final confirme = await _confirmerSansEmail();
     if (!confirme || !mounted) return;
 
@@ -175,8 +192,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 18),
                 // Les conditions et la confidentialité, avant de créer le
-                // compte (18/11/2026, exigence du Play Store).
-                const MentionAcceptation(),
+                // compte : une case à cocher, obligatoire pour les deux
+                // chemins (23/12/2026 ; une simple mention depuis le
+                // 18/11/2026, exigence du Play Store).
+                CaseAcceptation(
+                  acceptee: _conditionsAcceptees,
+                  erreur: _erreurConditions,
+                  onChanged: (v) => setState(() {
+                    _conditionsAcceptees = v;
+                    if (v) _erreurConditions = false;
+                  }),
+                ),
                 const SizedBox(height: 14),
                 ElevatedButton(
                   onPressed: _loading ? null : _submit,

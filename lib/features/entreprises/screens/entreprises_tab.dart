@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/alanya_theme.dart';
 import '../../../widgets/chargement.dart';
+import '../../../widgets/drapeau_pays.dart';
 import '../../auth/auth_controller.dart';
 import '../entreprises_repository.dart';
 import 'fiche_entreprise_screen.dart';
@@ -288,6 +289,9 @@ class _EntreprisesTabState extends State<EntreprisesTab> {
                   color: accentOf(context),
                 ),
                 const SizedBox(width: 10),
+                // Le drapeau devant le nom du pays (23/12/2026).
+                DrapeauPays(p.iso2, largeur: 22),
+                const SizedBox(width: 8),
                 Flexible(child: Text(p.libelle, overflow: TextOverflow.ellipsis)),
               ]),
             ),
@@ -299,7 +303,10 @@ class _EntreprisesTabState extends State<EntreprisesTab> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.public, size: 18, color: accentOf(context)),
+            // Le drapeau du pays retenu ; le globe tant qu'aucun ne l'est.
+            choisi == null
+                ? Icon(Icons.public, size: 18, color: accentOf(context))
+                : DrapeauPays(choisi.iso2, largeur: 20),
             const SizedBox(width: 6),
             // Le nom du pays, borné : « République démocratique du Congo » ne
             // doit pas repousser la barre de recherche hors de l'écran.

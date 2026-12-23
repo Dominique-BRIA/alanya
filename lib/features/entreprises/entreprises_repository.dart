@@ -10,11 +10,16 @@ class PaysEntreprise {
   final int idPays;
   final String libelle;
 
-  const PaysEntreprise({required this.idPays, required this.libelle});
+  /// Code ISO (« CM »), pour le drapeau du filtre (23/12/2026). Absent d'un
+  /// serveur plus ancien : le filtre affiche alors un globe à la place.
+  final String? iso2;
+
+  const PaysEntreprise({required this.idPays, required this.libelle, this.iso2});
 
   factory PaysEntreprise.fromJson(Map<String, dynamic> j) => PaysEntreprise(
         idPays: (j["idPays"] as num?)?.toInt() ?? 0,
         libelle: j["libelle"] as String? ?? "",
+        iso2: j["iso2"] as String?,
       );
 }
 

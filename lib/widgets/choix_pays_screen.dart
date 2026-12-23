@@ -4,6 +4,7 @@ import '../core/pays_repository.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/alanya_theme.dart';
 import 'back_app_bar.dart';
+import 'drapeau_pays.dart';
 
 /// Choisir un pays dans une liste cherchable.
 ///
@@ -104,21 +105,37 @@ class _ChoixPaysScreenState extends State<ChoixPaysScreen> {
                       itemBuilder: (context, i) {
                         final p = liste[i];
                         final choisi = p.idPays == widget.idSelectionne;
+                        // Le drapeau devant le nom (23/12/2026) ; la coche du
+                        // pays courant passe à droite, après l'indicatif.
                         return ListTile(
+                          leading: DrapeauPays(p.iso2, largeur: 28),
                           title: Text(p.libelle),
-                          trailing: Text(
-                            p.prefix,
-                            style: TextStyle(
-                              color: choisi ? accent : muted,
-                              fontWeight:
-                                  choisi ? FontWeight.w600 : FontWeight.w400,
-                            ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                p.prefix,
+                                style: TextStyle(
+                                  color: choisi ? accent : muted,
+                                  fontWeight: choisi
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                              ),
+                              // La coche marque le pays courant : sans elle, on
+                              // ne sait pas ce qui est déjà choisi en arrivant.
+                              // La place est gardée pour que les indicatifs
+                              // restent alignés.
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 22,
+                                child: choisi
+                                    ? Icon(Icons.check, color: accent, size: 20)
+                                    : null,
+                              ),
+                            ],
                           ),
-                          // La coche marque le pays courant : sans elle, on ne
-                          // sait pas ce qui est déjà choisi en arrivant.
-                          leading: choisi
-                              ? Icon(Icons.check, color: accent)
-                              : const SizedBox(width: 24),
+                          selected: choisi,
                           onTap: () => Navigator.of(context).pop(p),
                         );
                       },

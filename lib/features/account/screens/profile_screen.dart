@@ -35,6 +35,7 @@ import '../../../theme/alanya_theme.dart';
 import '../../../widgets/avatar_circle.dart';
 import '../../../widgets/avatar_source.dart';
 import '../../../widgets/back_app_bar.dart';
+import '../../../widgets/drapeau_pays.dart';
 import '../../../widgets/qr_alanya.dart';
 import '../../auth/auth_controller.dart';
 import '../../calls/qualite_video.dart';
@@ -643,12 +644,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
               builder: (_, snap) {
                 final pays = snap.data;
                 if (pays == null) return const SizedBox.shrink();
+                // Le drapeau en image, plus en émoji (23/12/2026) : l'émoji
+                // sortait en deux lettres sur les téléphones sans police de
+                // drapeaux, et les émojis ne servent pas de pictogrammes.
                 return Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    '${pays.drapeau}  ${pays.libelle}',
-                    style: TextStyle(fontSize: 15, color: _muted),
-                  ),
+                  child: Row(children: [
+                    DrapeauPays(pays.iso2, largeur: 20),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        pays.libelle,
+                        style: TextStyle(fontSize: 15, color: _muted),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ]),
                 );
               },
             ),

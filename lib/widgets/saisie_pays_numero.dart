@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/pays_repository.dart';
+import '../core/saisie_telephone.dart';
 import '../core/telephone.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/alanya_theme.dart';
 import 'choix_pays_screen.dart';
+import 'drapeau_pays.dart';
 
 /// Retrouve un pays par son identifiant dans une liste.
 Pays? paysParId(List<Pays> pays, int? idPays) {
@@ -32,7 +33,12 @@ Pays? paysParId(List<Pays> pays, int? idPays) {
 ///
 /// ⚠️ LE CHAMP N'ACCEPTE QUE DES CHIFFRES. L'indicatif est dans sa propre case ;
 /// un « + » tapé ici produirait un numéro à deux indicatifs.
-class SaisiePaysNumero extends StatelessWidget {
+///
+/// Depuis le 23/12/2026, le numéro se MET EN FORME PENDANT LA SAISIE selon le
+/// pays choisi (`saisie_telephone.dart`), et le drapeau du pays précède son nom.
+/// Les espaces affichés ne partent jamais au serveur : [numeroComplet] ne garde
+/// que les chiffres.
+class SaisiePaysNumero extends StatefulWidget {
   const SaisiePaysNumero({
     super.key,
     required this.pays,
@@ -69,7 +75,69 @@ class SaisiePaysNumero extends StatelessWidget {
   }
 
   @override
+  State<SaisiePaysNumero> createState() => _SaisiePaysNumeroState();
+}
+
+class _SaisiePaysNumeroState extends State<SaisiePaysNumero> {
+  late final FormateurTelephone _formateur =
+      FormateurTelephone(() => paysParId(widget.pays, widget.idPays)?.iso2);
+
+  String? get _iso2 => paysParId(widget.pays, widget.idPays)?.iso2;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_formaterSiBrut);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _formaterSiBrut());
+  }
+
+  @override
+  void didUpdateWidget(covariant SaisiePaysNumero ancien) {
+    super.didUpdateWidget(ancien);
+    if (ancien.controller != widget.controller) {
+      ancien.controller.removeListener(_formaterSiBrut);
+      widget.controller.addListener(_formaterSiBrut);
+    }
+    // Le pays a changé, ou la liste vient d'arriver : le numéro déjà tapé est
+    // redécoupé selon le pays affiché, sans attendre la frappe suivante.
+    if (ancien.idPays != widget.idPays ||
+        ancien.pays.length != widget.pays.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _formater());
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_formaterSiBrut);
+    super.dispose();
+  }
+
+  /// Un numéro POSÉ par le code (réglages : le numéro actuel, chargé après
+  /// coup) arrive en chiffres bruts, sans passer par le formateur de frappe.
+  /// On le met en forme dès qu'il apparaît. Un texte déjà mis en forme contient
+  /// des séparateurs : il n'est pas retouché, ce qui évite toute boucle.
+  void _formaterSiBrut() {
+    final t = widget.controller.text;
+    if (t.isEmpty || t.contains(RegExp(r'\D'))) return;
+    _formater();
+  }
+
+  void _formater() {
+    if (!mounted) return;
+    final c = widget.controller;
+    final sortie = formaterPendantSaisie(c.text, _iso2);
+    if (sortie == c.text) return;
+    c.value = TextEditingValue(
+      text: sortie,
+      selection: TextSelection.collapsed(offset: sortie.length),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final pays = widget.pays;
+    final idPays = widget.idPays;
+    final actif = widget.actif;
     final accent = accentOf(context);
     final muted = mutedOf(context, Colors.black54);
     final choisi = paysParId(pays, idPays);
@@ -107,12 +175,16 @@ class SaisiePaysNumero extends StatelessWidget {
                       ),
                     ),
                   );
-                  if (p != null) onPays(p.idPays);
+                  if (p != null) widget.onPays(p.idPays);
                 },
           child: InputDecorator(
             decoration: souligne(),
             child: Row(
               children: [
+                if (choisi != null) ...[
+                  DrapeauPays(choisi.iso2),
+                  const SizedBox(width: 10),
+                ],
                 Expanded(
                   child: Text(
                     choisi?.libelle ??
@@ -153,15 +225,16 @@ class SaisiePaysNumero extends StatelessWidget {
             const SizedBox(width: 14),
             Expanded(
               child: TextField(
-                controller: controller,
+                controller: widget.controller,
                 enabled: actif,
-                autofocus: autofocus,
+                autofocus: widget.autofocus,
                 keyboardType: TextInputType.phone,
-                maxLength: 20,
                 style: const TextStyle(fontSize: 16),
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: souligne(hint: tr(context, 'phone_hint'))
-                    .copyWith(counterText: ""),
+                // Pas de `maxLength` : il compterait les espaces de mise en
+                // forme. La seule borne est celle des chiffres, dans le
+                // formateur, et elle est commune à tous les pays.
+                inputFormatters: [_formateur],
+                decoration: souligne(hint: tr(context, 'phone_hint')),
               ),
             ),
           ],
