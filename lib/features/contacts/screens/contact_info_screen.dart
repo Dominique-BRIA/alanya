@@ -942,7 +942,13 @@ class _ContactInfoScreenState extends State<ContactInfoScreen> {
         children: [
           _infoRow(
             icon: Icons.phone_rounded,
-            label: tr(context, 'phone'),
+            // Ce n'est PAS un numero de telephone : c'est l'Alanya ID, que
+            // l'application affiche partout ailleurs sous ce nom. L'etiquette
+            // « Telephone » venait d'un copier-coller et promettait au lecteur
+            // un numero qu'il pourrait composer sur un reseau classique.
+            // La cle 'phone' reste juste ailleurs : l'ecran Pays / Mobile
+            // montre, lui, un vrai numero de telephone.
+            label: tr(context, 'alanya_id'),
             value: "#${_formatNumber(widget.publicNumber)}",
             onTap: () {
               Clipboard.setData(ClipboardData(text: widget.publicNumber));
