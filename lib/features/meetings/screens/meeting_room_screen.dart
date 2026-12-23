@@ -59,8 +59,17 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   StreamSubscription<void>? _exclusionSub;
   StreamSubscription<bool>? _camerasPleinesSub;
 
-  /// La vidéo qu'on a touchée pour l'agrandir (23/12/2026), ou nul.
+  /// La vidéo qu'on a touchée pour la mettre en grand (23/12/2026), ou nul.
+  /// [_moi] désigne ma propre vidéo.
   String? _agrandi;
+  static const _moi = "__moi__";
+
+  /// Le grand cadre est ouvert en plein écran.
+  bool _pleinEcran = false;
+
+  /// Le présentateur vu au dernier rendu : une nouvelle présentation passe en
+  /// grand d'elle-même.
+  String? _dernierPresentateur;
 
   /// Quand chacun a parlé pour la dernière fois : ceux qui parlent remontent
   /// en haut de la grille et y restent visibles (23/12/2026).
@@ -518,12 +527,15 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: true,
+      // En plein écran, le retour du téléphone sort d'abord du plein écran.
+      canPop: !_pleinEcran,
       // Le retour système RÉDUIT la réunion, il ne la quitte pas : l'audio doit
       // continuer. Pour raccrocher, le bouton rouge reste le geste explicite.
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _signaleSalleVisible(false);
+        } else if (_pleinEcran) {
+          setState(() => _pleinEcran = false);
         }
       },
       child: Scaffold(
@@ -541,14 +553,17 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                     ],
                   ),
                 )
-              : Column(
-                  children: [
-                    _buildHeader(),
-                    _buildMainsLevees(),
-                    Expanded(child: _buildVideoGrid()),
-                    _buildControls(),
-                  ],
-                ),
+              // Plein écran : le grand cadre seul, sans en-tête ni boutons.
+              : _pleinEcran
+                  ? _buildVideoGrid()
+                  : Column(
+                      children: [
+                        _buildHeader(),
+                        _buildMainsLevees(),
+                        Expanded(child: _buildVideoGrid()),
+                        _buildControls(),
+                      ],
+                    ),
         ),
       ),
     );
@@ -798,24 +813,42 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
         // un écran d'un visage, la piste emprunte le même tuyau que la caméra.
         // Sans cette annonce, un écran partagé arriverait ici comme une vignette
         // de plus, rognée pour remplir sa case.
-        final presentateurId = ctrl.presentateurId;
-        final fluxPresente =
-            presentateurId != null ? ctrl.remoteStreams[presentateurId] : null;
-        if (presentateurId != null && fluxPresente != null) {
-          return _buildPresentation(ctrl, presentateurId, fluxPresente);
-        }
-
+        //
         // Participants présents (source de vérité = liste des IDs connectés), y
         // compris ceux dont le flux n'est pas encore négocié : une case avec un
         // avatar en attendant. Ceux qui parlent d'abord (23/12/2026).
         final ordre = _ordreDistants(ctrl);
         final total = 1 + ordre.length;
 
-        // UNE VIDÉO TOUCHÉE S'AGRANDIT (23/12/2026). Elle repart si son
-        // auteur quitte la salle.
-        final agrandi = _agrandi;
-        if (agrandi != null && ordre.contains(agrandi)) {
-          return _buildAgrandi(ctrl, agrandi, ordre);
+        final presentateurId = ctrl.presentateurId;
+        final presentation = presentateurId != null &&
+            ctrl.remoteStreams[presentateurId] != null;
+        // Une NOUVELLE présentation passe en grand d'elle-même, même si l'on
+        // avait agrandi quelqu'un d'autre.
+        if (presentateurId != _dernierPresentateur) {
+          _dernierPresentateur = presentateurId;
+          if (presentateurId != null) _agrandi = null;
+        }
+
+        // LA SCÈNE (23/12/2026, demande du user) : un grand cadre en haut, les
+        // autres dans la bande du bas. Toucher une vignette de la bande la met
+        // en grand ; toucher le grand cadre l'ouvre en plein écran. Une vidéo
+        // agrandie repart si son auteur quitte la salle.
+        var vedette = _agrandi;
+        if (vedette != null && vedette != _moi && !ordre.contains(vedette)) {
+          vedette = null;
+        }
+        vedette ??= presentation ? presentateurId : null;
+        if (vedette != null) {
+          if (_pleinEcran) return _vuePleinEcran(ctrl, vedette);
+          return _buildScene(ctrl, vedette, ordre);
+        }
+        // Le grand cadre a disparu (présentation finie, auteur parti) : on
+        // sort du plein écran, sans quoi l'écran resterait sans boutons.
+        if (_pleinEcran) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() => _pleinEcran = false);
+          });
         }
 
         if (total <= 1) {
@@ -858,7 +891,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
         final cols = cases <= 4 ? 2 : 3;
         final rows = (cases / cols).ceil();
         final tiles = <Widget>[
-          _localVideo(isLarge: false),
+          GestureDetector(
+            onTap: () => setState(() => _agrandi = _moi),
+            child: _localVideo(isLarge: false),
+          ),
           for (final id in visibles)
             GestureDetector(
               onTap: () => setState(() => _agrandi = id),
@@ -878,116 +914,6 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           itemBuilder: (_, i) => tiles[i],
         );
       },
-    );
-  }
-
-  /// Disposition « quelqu'un présente » : l'écran en grand, les autres dessous.
-  ///
-  /// Le grand cadre est en `contain` et jamais en miroir — voir
-  /// [RTCVideoRendererObject.estUnEcran], c'est là que se joue toute la
-  /// différence avec un visage.
-  ///
-  /// Le présentateur ne se retrouve PAS dans la bande du bas : il est déjà en
-  /// grand, sa vignette n'y ajouterait qu'un doublon plus petit. Ma propre image
-  /// ouvre la bande, comme elle ouvre la grille ordinaire.
-  Widget _buildPresentation(
-    MeetingController ctrl,
-    String presentateurId,
-    MediaStream flux,
-  ) {
-    final nom = ctrl.participantNames[presentateurId] ?? tr(context, 'meet_participant');
-    final autres = ctrl.peerIds.where((id) => id != presentateurId).toList();
-
-    return Column(
-      children: [
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Fond NOIR sous l'écran : affiché en entier, il ne remplit
-                  // pas la case et laisse deux bandes. Du noir franc les rend
-                  // muettes ; le gris des vignettes vides, lui, ferait croire à
-                  // un flux manquant.
-                  const ColoredBox(color: Colors.black),
-                  RTCVideoRendererObject(stream: flux, estUnEcran: true),
-                  // CE QUI DIT « ÉCRAN » ET NON « CAMÉRA ». Sans cette
-                  // étiquette, une présentation n'est qu'une image de plus, en
-                  // plus grand : rien ne la distinguerait d'un gros plan.
-                  Positioned(
-                    left: 10,
-                    bottom: 10,
-                    right: 10,
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.screen_share,
-                                    color: AlanyaColors.gold, size: 14),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    tr(context, 'meet_sharing_screen', {'nom': nom}),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        // La bande défile horizontalement plutôt que de se comprimer : sur un
-        // téléphone, six vignettes réparties de force sur la largeur ne
-        // montreraient plus personne.
-        SizedBox(
-          height: 96,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            children: [
-              SizedBox(
-                width: 124,
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: _localVideo(isLarge: false),
-                ),
-              ),
-              for (final id in autres)
-                SizedBox(
-                  width: 124,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: _remoteVideoTile(id),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 
@@ -1189,11 +1115,14 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     );
   }
 
-  /// Une vidéo agrandie : elle prend l'écran, les autres défilent dessous.
-  /// Toucher le grand cadre (ou la croix) revient à la grille ; toucher une
-  /// vignette du bas l'agrandit à son tour.
-  Widget _buildAgrandi(MeetingController ctrl, String id, List<String> ordre) {
-    final autres = ordre.where((x) => x != id).toList();
+  /// La scène : [vedette] en grand, tous les autres dans la bande du bas —
+  /// moi compris, et le présentateur aussi quand quelqu'un d'autre a pris le
+  /// grand cadre (sa vignette montre alors son écran).
+  Widget _buildScene(MeetingController ctrl, String vedette, List<String> ordre) {
+    final bande = <String>[
+      if (vedette != _moi) _moi,
+      ...ordre.where((id) => id != vedette),
+    ];
     return Column(
       children: [
         Expanded(
@@ -1203,43 +1132,54 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
               fit: StackFit.expand,
               children: [
                 GestureDetector(
-                  onTap: () => setState(() => _agrandi = null),
-                  child: _remoteVideoTile(id),
+                  onTap: () => setState(() => _pleinEcran = true),
+                  child: _grandCadre(ctrl, vedette),
                 ),
                 Positioned(
                   top: 8,
                   right: 8,
-                  child: IconButton.filledTonal(
-                    tooltip: tr(context, 'meet_reduce'),
-                    icon: const Icon(Icons.close_fullscreen),
-                    onPressed: () => setState(() => _agrandi = null),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Revenir à la grille, ou à la présentation en cours.
+                      if (_agrandi != null)
+                        IconButton.filledTonal(
+                          tooltip: tr(context, 'meet_back_grid'),
+                          icon: const Icon(Icons.grid_view),
+                          onPressed: () => setState(() => _agrandi = null),
+                        ),
+                      const SizedBox(width: 6),
+                      IconButton.filledTonal(
+                        tooltip: tr(context, 'meet_full_screen'),
+                        icon: const Icon(Icons.fullscreen),
+                        onPressed: () => setState(() => _pleinEcran = true),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
         ),
+        // La bande défile horizontalement plutôt que de se comprimer : sur un
+        // téléphone, six vignettes réparties de force sur la largeur ne
+        // montreraient plus personne.
         SizedBox(
           height: 96,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 4),
             children: [
-              SizedBox(
-                width: 124,
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: _localVideo(isLarge: false),
-                ),
-              ),
-              for (final autre in autres)
+              for (final id in bande)
                 SizedBox(
                   width: 124,
                   child: Padding(
                     padding: const EdgeInsets.all(4),
                     child: GestureDetector(
-                      onTap: () => setState(() => _agrandi = autre),
-                      child: _remoteVideoTile(autre),
+                      onTap: () => setState(() => _agrandi = id),
+                      child: id == _moi
+                          ? _localVideo(isLarge: false)
+                          : _remoteVideoTile(id),
                     ),
                   ),
                 ),
@@ -1247,6 +1187,94 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  /// Le contenu du grand cadre : un écran partagé (en entier, jamais rogné,
+  /// avec la mention « Écran partagé »), ma vidéo, ou celle d'un participant.
+  Widget _grandCadre(MeetingController ctrl, String id, {bool pleinEcran = false}) {
+    if (id == _moi) return _localVideo(isLarge: true);
+    final flux = ctrl.remoteStreams[id];
+    if (!ctrl.isSharingScreen(id) || flux == null) {
+      if (!pleinEcran || flux == null || !ctrl.cameraOuverte(id)) {
+        return _remoteVideoTile(id);
+      }
+      return RTCVideoRendererObject(stream: flux, estUnEcran: true);
+    }
+    final nom = ctrl.participantNames[id] ?? tr(context, 'meet_participant');
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(pleinEcran ? 0 : 12),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Fond NOIR sous l'écran : affiché en entier, il ne remplit pas la
+          // case et laisse deux bandes. Du noir franc les rend muettes.
+          const ColoredBox(color: Colors.black),
+          RTCVideoRendererObject(stream: flux, estUnEcran: true),
+          // CE QUI DIT « ÉCRAN » ET NON « CAMÉRA ».
+          if (!pleinEcran)
+            Positioned(
+              left: 10,
+              bottom: 10,
+              right: 10,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.screen_share, color: AlanyaColors.gold, size: 14),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              tr(context, 'meet_sharing_screen', {'nom': nom}),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Le plein écran : le grand cadre seul, en entier sur fond noir. Toucher
+  /// l'image, la croix ou le retour du téléphone revient à la scène.
+  Widget _vuePleinEcran(MeetingController ctrl, String id) {
+    return ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          GestureDetector(
+            onTap: () => setState(() => _pleinEcran = false),
+            child: _grandCadre(ctrl, id, pleinEcran: true),
+          ),
+          Positioned(
+            top: 8,
+            right: 8,
+            child: IconButton.filledTonal(
+              tooltip: tr(context, 'meet_exit_full_screen'),
+              icon: const Icon(Icons.fullscreen_exit),
+              onPressed: () => setState(() => _pleinEcran = false),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2223,16 +2251,36 @@ class _RTCVideoRendererObjectState extends State<RTCVideoRendererObject> {
     // la vidéo ne s'affiche jamais (écran figé/chargement infini), même si le
     // flux circule. C'est l'ordre utilisé par l'écran d'appel, qui fonctionne.
     await _renderer.initialize();
+    _pisteAffichee = _pisteVideo();
     _renderer.srcObject = widget.stream;
     if (mounted) setState(() => _initialized = true);
+  }
+
+  /// La piste vidéo que l'affichage montre, pour voir qu'elle a changé.
+  String? _pisteAffichee;
+
+  String? _pisteVideo() {
+    final pistes = widget.stream.getVideoTracks();
+    return pistes.isEmpty ? null : pistes.first.id;
   }
 
   @override
   void didUpdateWidget(covariant RTCVideoRendererObject oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!_initialized) return;
     // Le flux peut changer (négociation qui aboutit, bascule de caméra) une
     // fois le renderer déjà initialisé : on réaffecte sans le recréer.
-    if (_initialized && oldWidget.stream != widget.stream) {
+    //
+    // 🐛 ET SA PISTE VIDÉO AUSSI (23/12/2026, signalé par le user) : un écran
+    // partagé depuis le web arrive comme une NOUVELLE piste ajoutée au flux
+    // déjà reçu du participant. Le flux restant le même objet, l'affichage ne
+    // se rebranchait pas et montrait toujours l'ancienne image (ou rien) : il
+    // fallait sortir de la réunion et revenir pour voir l'écran. On rebranche
+    // donc dès que la piste vidéo du flux n'est plus la même.
+    final piste = _pisteVideo();
+    if (oldWidget.stream != widget.stream || piste != _pisteAffichee) {
+      _pisteAffichee = piste;
+      _renderer.srcObject = null;
       _renderer.srcObject = widget.stream;
     }
   }
