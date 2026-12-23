@@ -54,9 +54,14 @@ class CallUiNative {
     String? avatarUrl,
     bool video = false,
     Map<String, String> appelant = const {},
+    String? invitationId,
   }) async {
     // Appel déjà terminé (annulation arrivée AVANT lui) : rien ne sonne.
-    if (await AppelsTermines.contient(callId)) return;
+    // Pour une invitation, c'est CETTE invitation qui compte (23/12/2026) :
+    // réinvité dans un appel qu'il avait quitté, on doit sonner.
+    if (await AppelsTermines.contient(AppelsTermines.cle(callId, invitationId))) {
+      return;
+    }
 
     if (Platform.isAndroid) {
       // Le natif charge la photo et envoie un éventuel refus sans Flutter :
@@ -66,6 +71,7 @@ class CallUiNative {
         await _natif.invokeMethod<void>('showIncoming', {
           ...appelant,
           'callId': callId,
+          'invitationId': invitationId ?? '',
           'callerName': nom,
           'callerAvatarUrl': avatarUrl ?? '',
           'callType': video ? 'VIDEO' : 'AUDIO',
@@ -97,6 +103,7 @@ class CallUiNative {
         extra: {
           ...appelant,
           'callId': callId,
+          'invitationId': invitationId ?? '',
           'callerName': nom,
           'callerPhoto': avatarUrl ?? '',
           'isVideo': video,

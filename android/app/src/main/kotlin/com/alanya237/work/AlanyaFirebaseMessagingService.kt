@@ -73,6 +73,11 @@ class AlanyaFirebaseMessagingService : FirebaseMessagingService() {
                 // Noté AVANT : un push d'appel arrivé après son annulation ne
                 // sonnera pas (voir CallIncomingHelper.estDejaTermine).
                 CallIncomingHelper.marquerTermine(this, callId)
+                // L'invitation visée aussi, avec sa propre clé (23/12/2026).
+                val invitation = data["invitationId"].orEmpty().trim()
+                if (callId.isNotBlank() && invitation.isNotEmpty()) {
+                    CallIncomingHelper.marquerTermine(this, "$callId~$invitation")
+                }
                 CallIncomingHelper.endCall(this, data)
             }
             // Tout le reste : rien de natif, le receiver Flutter s'en charge seul.

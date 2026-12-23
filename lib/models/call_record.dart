@@ -181,6 +181,10 @@ class IncomingCallInfo {
   /// Le décroché (`/accept`) le redonne et fait foi.
   final String moteur;
 
+  /// L'invitation, quand on est invité dans un appel EN COURS (23/12/2026) :
+  /// voir `AppelsTermines.cle`.
+  final String? invitationId;
+
   IncomingCallInfo({
     required this.callId,
     required this.convId,
@@ -194,6 +198,7 @@ class IncomingCallInfo {
     this.ivrFrom,
     this.ivrFromId,
     this.moteur = "mesh",
+    this.invitationId,
   });
 
   String get displayTitle =>

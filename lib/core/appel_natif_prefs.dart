@@ -32,6 +32,17 @@ class AppelsTermines {
     } catch (_) {}
   }
 
+  /// La clé d'une INVITATION dans un appel en cours (23/12/2026) :
+  /// `callId~invitationId`. Une personne réinvitée dans le même appel reçoit
+  /// une nouvelle invitation, donc une nouvelle clé : l'appel noté terminé
+  /// quand elle a raccroché ne l'empêche plus de sonner. Sans invitation, la
+  /// clé reste l'identifiant de l'appel. Le natif (`CallIncomingHelper.kt`)
+  /// compose la même.
+  static String cle(String callId, String? invitationId) {
+    final inv = (invitationId ?? '').trim();
+    return inv.isEmpty ? callId : '$callId~$inv';
+  }
+
   static Future<bool> contient(String? callId) async {
     if (callId == null || callId.isEmpty) return false;
     try {

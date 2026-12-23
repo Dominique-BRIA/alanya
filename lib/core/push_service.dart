@@ -927,6 +927,11 @@ Future<void> _firebaseBackgroundHandler(RemoteMessage message) async {
     // Noté AVANT tout : si l'appel lui-même arrive après son annulation, il
     // ne sonnera pas (voir AppelsTermines).
     await AppelsTermines.marquer(callId);
+    // L'invitation visée aussi (23/12/2026) : elle a sa propre clé.
+    final invitationAnnulee = message.data['invitationId']?.toString() ?? '';
+    if (callId != null && callId.isNotEmpty && invitationAnnulee.isNotEmpty) {
+      await AppelsTermines.marquer(AppelsTermines.cle(callId, invitationAnnulee));
+    }
     final plugin = FlutterLocalNotificationsPlugin();
     await plugin.cancel(PushService.callNotifId(callId));
     if (callId != null && callId.isNotEmpty) {
@@ -984,6 +989,7 @@ Future<void> _firebaseBackgroundHandler(RemoteMessage message) async {
       try {
         await CallUiNative.afficherAppelEntrant(
           callId: callId,
+          invitationId: data['invitationId']?.toString(),
           nom: data['callerName']?.toString() ?? 'Appel entrant',
           avatarUrl: data['callerAvatarUrl']?.toString(),
           video: data['callType'] == 'VIDEO',

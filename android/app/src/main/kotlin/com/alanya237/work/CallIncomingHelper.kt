@@ -94,8 +94,13 @@ object CallIncomingHelper {
 
     fun showIncoming(context: Context, data: Map<String, String>) {
         val callId = (data["callId"] ?: data["roomId"] ?: "").trim()
-        if (callId.isNotEmpty() && callId == lastShownCallId) {
-            Log.d(TAG, "skip duplicate callId=$callId")
+        // Une INVITATION dans un appel en cours a sa propre clé (23/12/2026) :
+        // réinvité dans un appel qu'il avait quitté, on doit sonner, alors que
+        // l'appel lui-même est noté terminé. Même clé que `AppelsTermines.cle`.
+        val invitation = (data["invitationId"] ?: "").trim()
+        val cle = if (callId.isEmpty() || invitation.isEmpty()) callId else "$callId~$invitation"
+        if (cle.isNotEmpty() && cle == lastShownCallId) {
+            Log.d(TAG, "skip duplicate callId=$cle")
             return
         }
 
@@ -105,8 +110,8 @@ object CallIncomingHelper {
         // livré après son ordre de fin ferait sonner en plein écran un appel
         // annulé. Registre écrit par Dart (`AppelsTermines`) et par
         // [endCall] ci-dessous.
-        if (callId.isNotEmpty() && estDejaTermine(context, callId)) {
-            Log.i(TAG, "appel déjà terminé, on ne sonne pas: $callId")
+        if (cle.isNotEmpty() && estDejaTermine(context, cle)) {
+            Log.i(TAG, "appel déjà terminé, on ne sonne pas: $cle")
             return
         }
 
@@ -119,7 +124,7 @@ object CallIncomingHelper {
             Log.i(TAG, "communication en cours → entrant en sourdine: $callId")
         }
 
-        if (callId.isNotEmpty()) lastShownCallId = callId
+        if (cle.isNotEmpty()) lastShownCallId = cle
 
         ensureInitialized(context)
 

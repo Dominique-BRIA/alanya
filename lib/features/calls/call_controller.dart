@@ -1983,6 +1983,12 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
     if (idAFermer != null) CallUiNative.masquer(idAFermer);
     // Un push de cet appel encore en route ne le fera plus sonner.
     unawaited(AppelsTermines.marquer(idAFermer));
+    // Ni un push en retard de CETTE invitation (23/12/2026) — une nouvelle
+    // invitation, elle, a une autre clé et sonnera.
+    final invitationFermee = incoming?.invitationId;
+    if (idAFermer != null && invitationFermee != null && invitationFermee.isNotEmpty) {
+      unawaited(AppelsTermines.marquer(AppelsTermines.cle(idAFermer, invitationFermee)));
+    }
     // Rend la main au verrouillage : sans ce retour, l'application resterait
     // accessible écran verrouillé bien après la fin de l'appel.
     LockScreenCall.desactiver();
@@ -2801,6 +2807,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
         ivrFrom: e["ivrFrom"] as String?,
         ivrFromId: e["ivrFromId"] as String?,
         moteur: e["moteur"] == "sfu" ? "sfu" : "mesh",
+        invitationId: e["invitationId"] as String?,
       );
       // COMMENT ANNONCER L'APPEL — cela dépend de l'état de l'application.
       //
@@ -2821,6 +2828,7 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
         try {
           await CallUiNative.afficherAppelEntrant(
             callId: callId,
+            invitationId: incoming!.invitationId,
             nom: incoming!.displayTitle,
             avatarUrl: incoming!.callerAvatarUrl,
             video: incoming!.callType == "VIDEO",
