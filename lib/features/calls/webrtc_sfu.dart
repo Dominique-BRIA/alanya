@@ -10,6 +10,30 @@ import 'qualite_video.dart';
 import 'webrtc_group_mesh.dart';
 import 'webrtc_peer_session.dart';
 
+typedef PisteDemandee = ({String userId, String nom});
+
+/// `depuis` : l'ouverture de la session d'où vient la piste (serveur du
+/// 23/12/2026), `null` avant.
+typedef PisteDeSalle = ({String userId, String nom, String genre, int? depuis});
+
+/// CE QUI MANQUE (23/12/2026) : les pistes publiées par ceux qui sont là et
+/// qu'on ne reçoit pas, ou qu'on reçoit d'une session remplacée depuis.
+List<PisteDemandee> pistesADemander({
+  required List<PisteDeSalle> salle,
+  required Map<String, Map<String, String>> recues,
+  required Map<String, int> depuisRecu,
+  required Set<String> presents,
+}) =>
+    [
+      for (final p in salle)
+        if (presents.contains(p.userId) &&
+            (recues[p.userId]?.containsKey(p.nom) != true ||
+                (p.depuis != null &&
+                    depuisRecu["${p.userId}/${p.nom}"] != null &&
+                    depuisRecu["${p.userId}/${p.nom}"] != p.depuis)))
+          (userId: p.userId, nom: p.nom),
+    ];
+
 /// Les routes `/api/sfu/...` du serveur, qui seul parle à Cloudflare : le
 /// jeton de l'application SFU ne quitte jamais le serveur.
 class SfuApi {
@@ -31,7 +55,7 @@ class SfuApi {
   }
 
   /// → l'offre de Cloudflare (ou `null`) et, pour chaque piste, son `mid`.
-  Future<({String? offre, List<({String mid, String userId, String nom})> pistes})> recevoir(
+  Future<({String? offre, List<({String mid, String userId, String nom, int? depuis})> pistes})> recevoir(
     String sessionId,
     List<({String userId, String nom})> pistes,
   ) async {
@@ -39,10 +63,15 @@ class SfuApi {
       "pistes": [for (final p in pistes) {"userId": p.userId, "nom": p.nom}],
     });
     final offre = (d["offre"] as Map?)?["sdp"] as String?;
-    final liste = <({String mid, String userId, String nom})>[];
+    final liste = <({String mid, String userId, String nom, int? depuis})>[];
     for (final p in (d["pistes"] as List?) ?? const []) {
       final m = p as Map;
-      liste.add((mid: "${m["mid"]}", userId: "${m["userId"]}", nom: "${m["nom"]}"));
+      liste.add((
+        mid: "${m["mid"]}",
+        userId: "${m["userId"]}",
+        nom: "${m["nom"]}",
+        depuis: (m["depuis"] as num?)?.toInt(),
+      ));
     }
     return (offre: offre, pistes: liste);
   }
@@ -64,7 +93,7 @@ class SfuApi {
   }
 
   /// Ce que les AUTRES publient déjà dans la salle.
-  Future<List<({String userId, String nom, String genre})>> pistesDeLaSalle(String salle) async {
+  Future<List<PisteDeSalle>> pistesDeLaSalle(String salle) async {
     final d = await _api.get("/api/sfu/salles/${Uri.encodeComponent(salle)}/pistes");
     return [
       for (final p in (d["pistes"] as List?) ?? const [])
@@ -72,6 +101,7 @@ class SfuApi {
           userId: "${(p as Map)["userId"]}",
           nom: "${p["nom"]}",
           genre: "${p["genre"]}",
+          depuis: (p["depuis"] as num?)?.toInt(),
         ),
     ];
   }
@@ -163,6 +193,25 @@ class WebrtcSfu implements MoteurMedia {
   bool _connexionFaible = false;
   int _reprises = 0;
 
+  /// Attente avant de redemander ce qui manque, puis le contrôle ordinaire.
+  static const _delaisReprise = [1, 2, 4, 8, 10];
+  static const _controle = Duration(seconds: 10);
+
+  /// Échecs de suite (réseau, refus) avant de rouvrir toute la connexion.
+  static const _echecsAvantReprise = 4;
+
+  final Map<String, int> _depuisRecu = {};
+
+  /// Ceux dont le flux affiché vient d'une réception close (reprise de la
+  /// connexion, participant reconnecté) : la prochaine piste repart d'un flux
+  /// neuf. Une piste neuve peut porter l'identifiant de l'ancienne, terminée ;
+  /// rangée dans le même flux, elle passait pour déjà là et l'image restait
+  /// morte.
+  final Set<String> _fluxPerimes = {};
+  Timer? _minuteur;
+  int _essais = 0;
+  int _echecs = 0;
+
   Future<void> _file = Future.value();
 
   // ── Ce que voient les contrôleurs ─────────────────────────────────────────
@@ -238,7 +287,141 @@ class WebrtcSfu implements MoteurMedia {
       "video": isVideo ? WebrtcGroupMesh.contraintesVideo(qualite) : false,
     });
     onUpdated();
-    if (_pc == null) await _enFile(_connecter);
+    if (_pc != null) return;
+    // Le micro (et la caméra) sont ouverts : c'est ce que l'appelant attend.
+    // Le relais injoignable un instant ne fait plus échouer l'entrée, on
+    // réessaie seul (23/12/2026).
+    try {
+      await _enFile(_connecter);
+    } catch (e) {
+      traceAppel("SFU : connexion impossible, nouvel essai ($e)");
+      _connexionFaible = true;
+      onUpdated();
+      if (_minuteur == null) _bientot();
+    }
+  }
+
+  // ── Ce qui manque est redemandé (23/12/2026) ──────────────────────────────
+
+  void _planifier(Duration delai) {
+    _minuteur?.cancel();
+    _minuteur = _ferme ? null : Timer(delai, () => unawaited(_verifier()));
+  }
+
+  void _bientot() {
+    final rang = _essais < _delaisReprise.length ? _essais : _delaisReprise.length - 1;
+    _essais++;
+    _planifier(Duration(seconds: _delaisReprise[rang]));
+  }
+
+  /// Compare ce que la salle publie à ce qu'on reçoit, et va chercher le reste.
+  ///
+  /// 🐛 Une réception refusée (le nouveau venu est annoncé avant que sa
+  /// connexion soit prête), une requête coupée ou une annonce perdue n'étaient
+  /// JAMAIS rejouées : l'image et la voix manquaient jusqu'à ce qu'on sorte et
+  /// revienne, et ceux qui étaient déjà là y perdaient plus souvent que le
+  /// dernier entré.
+  Future<void> _verifier() async {
+    if (_ferme) return;
+    try {
+      final pc = _pc;
+      if (pc == null) {
+        // `_connecter` va chercher tout le monde et programme la suite.
+        await _enFile(_connecter);
+        return;
+      }
+      if (pc.connectionState == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        _reprises = 0;
+        await _reprendre();
+        return;
+      }
+      final liste = await api.pistesDeLaSalle(salle);
+      await _enFile(() async {
+        final manquent = pistesADemander(
+            salle: liste, recues: _midsDe, depuisRecu: _depuisRecu, presents: _pairs);
+        for (final p in liste) {
+          _publiees.putIfAbsent(p.userId, () => {})[p.nom] = p.genre;
+        }
+        if (manquent.isNotEmpty) {
+          await _fermerAnciennes(manquent);
+          if (!await _demander(manquent)) return;
+        }
+        _essais = 0;
+        _planifier(_controle);
+      });
+    } catch (e) {
+      traceAppel("SFU : contrôle impossible, nouvel essai ($e)");
+      _bientot();
+    }
+  }
+
+  /// Reçoit [pistes] ; faux s'il en manque, et un nouvel essai est programmé.
+  Future<bool> _demander(List<PisteDemandee> pistes) async {
+    if (_pc == null || pistes.isEmpty) return true;
+    try {
+      await _recevoir(pistes);
+      _echecs = 0;
+    } catch (e) {
+      traceAppel("SFU : réception impossible ($e)");
+      _echecs++;
+      if (_echecs >= _echecsAvantReprise) {
+        _echecs = 0;
+        _reprises = 0;
+        unawaited(_reprendre());
+        return false;
+      }
+    }
+    final complet = pistes.every((p) => _midsDe[p.userId]?.containsKey(p.nom) == true);
+    if (!complet) {
+      traceAppel("SFU : des pistes manquent, nouvel essai");
+      _bientot();
+    }
+    return complet;
+  }
+
+  Future<void> _fermerAnciennes(List<PisteDemandee> pistes) async {
+    final anciens = <String>[];
+    for (final p in pistes) {
+      final mid = _midsDe[p.userId]?.remove(p.nom);
+      if (mid != null) {
+        _auteurDuMid.remove(mid);
+        _fluxPerimes.add(p.userId);
+        anciens.add(mid);
+      }
+    }
+    if (anciens.isNotEmpty) await _fermerMids(anciens);
+  }
+
+  /// La réponse à l'offre du relais : perdue, la connexion resterait bancale.
+  Future<void> _repondre(RTCPeerConnection pc, String sessionId, String offre) async {
+    try {
+      await pc.setRemoteDescription(RTCSessionDescription(offre, "offer"));
+      final reponse = await pc.createAnswer();
+      await pc.setLocalDescription(reponse);
+      for (var essai = 0;; essai++) {
+        try {
+          await api.renegocier(sessionId, reponse.sdp ?? "");
+          return;
+        } catch (_) {
+          if (essai >= 2 || _ferme) rethrow;
+          await Future<void>.delayed(Duration(milliseconds: 500 * (essai + 1)));
+        }
+      }
+    } catch (_) {
+      // Les deux côtés ne sont plus d'accord : seule une connexion neuve répare.
+      if (!_ferme && identical(pc, _pc)) unawaited(_reprendre());
+      rethrow;
+    }
+  }
+
+  void _oublierConnexion() {
+    _pc = null;
+    _sessionId = null;
+    _auteurDuMid.clear();
+    _midsDe.clear();
+    _depuisRecu.clear();
+    _nosPistes.clear();
+    _fluxPerimes.addAll(_flux.keys);
   }
 
   Future<void> _connecter() async {
@@ -263,7 +446,14 @@ class WebrtcSfu implements MoteurMedia {
 
     final local = _local;
     if (local != null) {
-      await _publierLocal([...local.getAudioTracks(), ...local.getVideoTracks()]);
+      try {
+        await _publierLocal([...local.getAudioTracks(), ...local.getVideoTracks()]);
+      } catch (_) {
+        // À moitié ouverte, elle bloquait tout nouvel essai (`_pc` posé).
+        _oublierConnexion();
+        await pc.close();
+        rethrow;
+      }
     }
     // Ceux qui publient déjà : personne ne nous les annoncera.
     try {
@@ -275,9 +465,12 @@ class WebrtcSfu implements MoteurMedia {
         for (final p in deja)
           if (!_partis.contains(p.userId)) (userId: p.userId, nom: p.nom),
       ];
-      if (aRecevoir.isNotEmpty) await _recevoir(aRecevoir);
+      if (aRecevoir.isNotEmpty && !await _demander(aRecevoir)) return;
+      _essais = 0;
+      _planifier(_controle);
     } catch (e) {
       traceAppel("SFU : pistes de la salle illisibles ($e)");
+      _bientot();
     }
   }
 
@@ -364,13 +557,16 @@ class WebrtcSfu implements MoteurMedia {
     for (final p in r.pistes) {
       _auteurDuMid[p.mid] = p.userId;
       _midsDe.putIfAbsent(p.userId, () => {})[p.nom] = p.mid;
+      final depuis = p.depuis;
+      if (depuis == null) {
+        _depuisRecu.remove("${p.userId}/${p.nom}");
+      } else {
+        _depuisRecu["${p.userId}/${p.nom}"] = depuis;
+      }
     }
     final offre = r.offre;
     if (offre == null) return;
-    await pc.setRemoteDescription(RTCSessionDescription(offre, "offer"));
-    final reponse = await pc.createAnswer();
-    await pc.setLocalDescription(reponse);
-    await api.renegocier(sessionId, reponse.sdp ?? "");
+    await _repondre(pc, sessionId, offre);
     traceAppel("SFU : reçu ${r.pistes.map((p) => "${p.userId}/${p.nom}").join(", ")}");
   }
 
@@ -388,6 +584,12 @@ class WebrtcSfu implements MoteurMedia {
   /// et l'image d'une même personne dans deux flux distincts : on les réunit,
   /// pour que l'écran n'ait qu'un flux par participant, comme en mesh.
   Future<void> _rangerPiste(String auteur, MediaStreamTrack piste, List<MediaStream> flux) async {
+    if (_fluxPerimes.remove(auteur)) {
+      final perime = _flux.remove(auteur);
+      if (perime != null && perime.id.startsWith("sfu-")) {
+        unawaited(perime.dispose().catchError((_) {}));
+      }
+    }
     var cible = _flux[auteur];
     if (cible == null) {
       cible = flux.isNotEmpty ? flux.first : await createLocalMediaStream("sfu-$auteur");
@@ -396,6 +598,12 @@ class WebrtcSfu implements MoteurMedia {
     final dejaDedans = cible.getTracks().any((t) => t.id == piste.id);
     if (!dejaDedans) {
       try {
+        // 🐛 L'ANCIENNE PISTE DU MÊME GENRE S'EN VA D'ABORD (23/12/2026) : quand
+        // un participant se reconnecte, sa vidéo morte restait EN TÊTE du flux,
+        // et c'est elle que l'écran affichait — une image figée.
+        for (final ancienne in cible.getTracks().where((t) => t.kind == piste.kind).toList()) {
+          await cible.removeTrack(ancienne);
+        }
         await cible.addTrack(piste);
       } catch (e) {
         // Certaines versions refusent d'ajouter une piste distante à un flux
@@ -457,17 +665,14 @@ class WebrtcSfu implements MoteurMedia {
     await _enFile(() async {
       final ancienne = _pc;
       final ancienneSession = _sessionId;
-      _pc = null;
-      _sessionId = null;
-      _auteurDuMid.clear();
-      _midsDe.clear();
-      _nosPistes.clear();
+      _oublierConnexion();
       await ancienne?.close();
       if (ancienneSession != null) unawaited(api.raccrocher(ancienneSession).catchError((_) {}));
       try {
         await _connecter();
       } catch (e) {
         traceAppel("SFU : reprise $_reprises impossible ($e)");
+        _bientot();
       }
     });
   }
@@ -488,7 +693,7 @@ class WebrtcSfu implements MoteurMedia {
     // absence, on va les chercher.
     final connues = _publiees[peerId];
     if (revenu && connues != null && connues.isNotEmpty) {
-      await _enFile(() => _recevoir([for (final nom in connues.keys) (userId: peerId, nom: nom)]));
+      await _enFile(() => _demander([for (final nom in connues.keys) (userId: peerId, nom: nom)]));
     }
   }
 
@@ -508,16 +713,8 @@ class WebrtcSfu implements MoteurMedia {
     }
     if (pistes.isEmpty || _partis.contains(auteur)) return;
     await _enFile(() async {
-      final anciens = <String>[];
-      for (final p in pistes) {
-        final mid = _midsDe[auteur]?.remove(p.nom);
-        if (mid != null) {
-          _auteurDuMid.remove(mid);
-          anciens.add(mid);
-        }
-      }
-      if (anciens.isNotEmpty) await _fermerMids(anciens);
-      await _recevoir(pistes);
+      await _fermerAnciennes(pistes);
+      await _demander(pistes);
     });
   }
 
@@ -527,12 +724,7 @@ class WebrtcSfu implements MoteurMedia {
     if (pc == null || sessionId == null || mids.isEmpty) return;
     try {
       final offre = await api.fermer(sessionId, mids);
-      if (offre != null) {
-        await pc.setRemoteDescription(RTCSessionDescription(offre, "offer"));
-        final reponse = await pc.createAnswer();
-        await pc.setLocalDescription(reponse);
-        await api.renegocier(sessionId, reponse.sdp ?? "");
-      }
+      if (offre != null) await _repondre(pc, sessionId, offre);
     } catch (e) {
       traceAppel("SFU : fermeture de pistes impossible ($e)");
     }
@@ -692,6 +884,8 @@ class WebrtcSfu implements MoteurMedia {
   @override
   Future<void> close() async {
     _ferme = true;
+    _minuteur?.cancel();
+    _minuteur = null;
     final session = _sessionId;
     _sessionId = null;
     if (session != null) unawaited(api.raccrocher(session).catchError((_) {}));

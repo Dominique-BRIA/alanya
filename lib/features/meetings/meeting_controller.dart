@@ -598,8 +598,84 @@ class MeetingController extends ChangeNotifier {
       // Les seuils sont évalués ICI et non dans l'écran : la salle peut être
       // réduite, l'alerte de fin doit tout de même partir.
       _verifieSeuils();
+      if (++_secondesControle >= 10) {
+        _secondesControle = 0;
+        _controlerSalle();
+      }
       notifyListeners();
     });
+  }
+
+  int _secondesControle = 0;
+
+  /// LE CONTRÔLE DE LA SALLE, toutes les dix secondes (23/12/2026).
+  ///
+  /// Présence, caméras et partages d'écran n'arrivaient que par événements :
+  /// une trame perdue sur un réseau qui coupe, et l'écran restait faux jusqu'à
+  /// ce qu'on sorte et revienne. On redit ce qu'on fait, le serveur redonne
+  /// tout ([_handleMeetingEtat]).
+  void _controlerSalle() {
+    final id = activeMeetingId;
+    if (id == null || !isActive || _inscriptionEnAttente) return;
+    // Une demande de caméra restée sans réponse s'est perdue : on la redit,
+    // sans quoi le bouton attendrait pour toujours.
+    if (demandeCamera) _rt.meetingCamera(id, true);
+    _rt.meetingSync(id,
+        camera: demandeCamera ? null : activeIsVideo && !isCameraOff);
+  }
+
+  void _handleMeetingEtat(Map<String, dynamic> e) {
+    if (e["meetingId"] != activeMeetingId) return;
+    final id = activeMeetingId;
+    if (id == null) return;
+    if (e["dedans"] != true) {
+      // Il ne me connaît plus (socket tombée, serveur redémarré) : je rentre.
+      if (!_inscriptionEnAttente) _rejoinAfterReconnect();
+      return;
+    }
+    final moi = myUserId;
+    List<String> liste(String cle) =>
+        (e[cle] as List?)?.whereType<String>().toList() ?? const [];
+
+    final presents = liste("presents").where((p) => p != moi).toSet();
+    for (final parti in _connectedPeerIds.difference(presents)) {
+      _oublierPair(parti);
+    }
+    var nouveaux = false;
+    for (final p in presents) {
+      if (_connectedPeerIds.add(p)) nouveaux = true;
+      _mesh?.connectToPeer(p, asOfferer: false);
+    }
+    if (nouveaux) _relitLaComposition(id);
+
+    camerasConnues = true;
+    camerasMax = (e["max"] as num?)?.toInt() ?? camerasMax;
+    if (e["cameraRefusee"] == true && !isCameraOff) {
+      _poseCamera(allumee: false);
+      if (!_camerasPleines.isClosed) _camerasPleines.add(false);
+    }
+    _camerasOuvertes
+      ..clear()
+      ..addAll(liste("cameras").where((c) => c != moi));
+    if (moi != null && !isCameraOff) _camerasOuvertes.add(moi);
+
+    final partages = liste("partages");
+    _presentateurs
+      ..clear()
+      ..addAll(partages);
+    notifyListeners();
+  }
+
+  /// Retire de l'écran quelqu'un qui n'est plus dans la salle.
+  void _oublierPair(String peerId) {
+    _participantNames.remove(peerId);
+    _participantAvatars.remove(peerId);
+    _connectedPeerIds.remove(peerId);
+    _camerasOuvertes.remove(peerId);
+    _peerMuted.remove(peerId);
+    _raisedHands.remove(peerId);
+    _presentateurs.remove(peerId);
+    _mesh?.removePeer(peerId);
   }
 
   void _stopTicker() {
@@ -748,7 +824,7 @@ class MeetingController extends ChangeNotifier {
       ..clear()
       ..addAll(ids);
     final moi = myUserId;
-    if (!isCameraOff && moi != null) {
+    if (activeIsVideo && !isCameraOff && moi != null) {
       // Reconnexion caméra ouverte : la place s'est rendue quand la socket est
       // tombée, on la redemande.
       _camerasOuvertes.add(moi);
@@ -1047,6 +1123,9 @@ class MeetingController extends ChangeNotifier {
       case "meeting_camera_refusee":
         _handleCameraRefusee(e);
         break;
+      case "meeting_etat":
+        _handleMeetingEtat(e);
+        break;
       // Le nom du verbe est celui que porte `VERBE_COMPOSITION` dans le backend
       // (`src/lib/salle-temps-reel.ts`) ; c'est la seule source à suivre s'il
       // change. Ce `switch` FILTRE, exactement comme la liste des types côté
@@ -1229,6 +1308,8 @@ class MeetingController extends ChangeNotifier {
     // propre vignette l'affiche encore. Sans cette réannonce après une coupure
     // réseau, mon écran montrerait une main que plus personne ne voit.
     if (myHandRaised) _rt.meetingHand(meetingId, true);
+    // Une demande de caméra en cours a pu partir dans le vide : on la redit.
+    if (demandeCamera) _rt.meetingCamera(meetingId, true);
     notifyListeners();
   }
 

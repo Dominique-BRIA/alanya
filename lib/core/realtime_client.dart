@@ -589,6 +589,15 @@ class RealtimeClient extends ChangeNotifier {
         "media": media,
       });
 
+  /// Dit ce que je fais dans la salle et demande son état complet
+  /// (`meeting_etat`). [camera] nul : une demande est en cours, je ne me
+  /// prononce pas. Jamais rejouée : un vieil état ferait pire que mieux.
+  void meetingSync(int meetingId, {bool? camera}) => _send({
+        "type": "meeting_sync",
+        "meetingId": meetingId,
+        if (camera != null) "camera": camera,
+      });
+
   /// Demande (`allumee: true`) ou rend une place de caméra : quatre au plus
   /// dans une réunion (23/12/2026).
   void meetingCamera(int meetingId, bool allumee) => _send({
