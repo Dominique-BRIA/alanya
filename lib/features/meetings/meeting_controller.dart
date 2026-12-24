@@ -8,6 +8,7 @@ import 'package:alanya_telecom/alanya_telecom.dart';
 import '../../core/call_foreground_service.dart';
 import '../../core/call_permissions.dart';
 import '../../core/debug_overlay.dart';
+import '../../core/proximite_appel.dart';
 import '../../core/realtime_client.dart';
 import '../../core/ringtone_service.dart';
 import '../../models/meeting.dart';
@@ -373,8 +374,10 @@ class MeetingController extends ChangeNotifier {
     // la salle, et la mienne vient de mourir. Quelqu'un a pu prendre la place
     // pendant la coupure — cette réinscription peut donc être refusée comme une
     // première entrée, et doit être lue comme telle.
+    // Jamais accueilli encore : c'est une première entrée, pas une reprise.
+    final reprise = !_inscriptionEnAttente;
     _inscriptionEnAttente = true;
-    _rt.meetingJoin(id);
+    _rt.meetingJoin(id, reprise: reprise);
     // On n'annonce RIEN ici : ni l'état muet, ni la main levée.
     //
     // `meeting_join` traverse trois requêtes de base côté serveur AVANT que ma
@@ -587,6 +590,9 @@ class MeetingController extends ChangeNotifier {
     // seul `meeting_joined` fait de nous un participant.
     _inscriptionEnAttente = true;
     _rt.meetingJoin(meetingId);
+    // L'ÉCRAN RESTE ALLUMÉ pendant toute la réunion, audio comprise (24/12/2026,
+    // demande du user). Android coupait la caméra en l'éteignant.
+    unawaited(ProximiteAppel.garderEcranAllume(true));
     _startTicker();
     notifyListeners();
   }
@@ -618,6 +624,8 @@ class MeetingController extends ChangeNotifier {
   void _controlerSalle() {
     final id = activeMeetingId;
     if (id == null || !isActive || _inscriptionEnAttente) return;
+    // Un appel terminé entre-temps a pu relâcher l'écran.
+    unawaited(ProximiteAppel.garderEcranAllume(true));
     // Une demande de caméra restée sans réponse s'est perdue : on la redit,
     // sans quoi le bouton attendrait pour toujours.
     if (demandeCamera) _rt.meetingCamera(id, true);
@@ -936,6 +944,8 @@ class MeetingController extends ChangeNotifier {
   void _handleCameraRefusee(Map<String, dynamic> e) {
     if (e["meetingId"] != activeMeetingId) return;
     demandeCamera = false;
+    // Ouverte sans place accordée : on ne filme pas pour personne.
+    if (!isCameraOff) _poseCamera(allumee: false);
     camerasMax = (e["max"] as num?)?.toInt() ?? camerasMax;
     if (!_camerasPleines.isClosed) {
       _camerasPleines.add(e["organisateur"] == true);
@@ -1741,6 +1751,7 @@ class MeetingController extends ChangeNotifier {
 
   void _clear() {
     _stopTicker();
+    unawaited(ProximiteAppel.garderEcranAllume(false));
     isActive = false;
     activeMeetingId = null;
     activeRoom = null;

@@ -46,7 +46,8 @@ class ProximiteAppel {
 
   static bool _ecranAllume = false;
 
-  /// Garde l'écran allumé pendant un appel VIDÉO (30/10/2026).
+  /// Garde l'écran allumé pendant un appel VIDÉO (30/10/2026) et pendant toute
+  /// réunion, audio comprise (24/12/2026).
   ///
   /// 🐛 L'écran se mettait en veille en pleine vidéo : Android coupait la
   /// caméra, et le correspondant voyait une image figée jusqu'à ce qu'on

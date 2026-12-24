@@ -500,8 +500,13 @@ class RealtimeClient extends ChangeNotifier {
   /// refermée dès que la socket tombe.
   void ivrBack(String callId) => _send({"type": "ivr_back", "callId": callId});
 
-  void meetingJoin(int meetingId) =>
-      _send({"type": "meeting_join", "meetingId": meetingId});
+  /// [reprise] : je reviens d'une coupure, mes liaisons tiennent encore ; le
+  /// serveur me rend ma place sans annoncer un départ puis une arrivée.
+  void meetingJoin(int meetingId, {bool reprise = false}) => _send({
+        "type": "meeting_join",
+        "meetingId": meetingId,
+        if (reprise) "reprise": true,
+      });
 
   void meetingLeave(int meetingId) =>
       _send({"type": "meeting_leave", "meetingId": meetingId});
