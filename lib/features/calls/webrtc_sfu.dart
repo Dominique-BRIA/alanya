@@ -178,6 +178,9 @@ class WebrtcSfu implements MoteurMedia {
 
   /// Les pistes reçues : `mid` → auteur, et auteur → (nom → `mid`).
   final Map<String, String> _auteurDuMid = {};
+
+  /// Pistes arrivées avant qu'on sache à qui elles sont, par `mid`.
+  final Map<String, RTCTrackEvent> _sansAuteur = {};
   final Map<String, Map<String, String>> _midsDe = {};
 
   /// Le flux affiché pour chacun : celui qui porte sa vidéo s'il en a une.
@@ -539,6 +542,7 @@ class WebrtcSfu implements MoteurMedia {
     _pc = null;
     _sessionId = null;
     _auteurDuMid.clear();
+    _sansAuteur.clear();
     _midsDe.clear();
     _remplacees.clear();
     _depuisRecu.clear();
@@ -639,7 +643,12 @@ class WebrtcSfu implements MoteurMedia {
       _nosPistes.add(nom);
       noms[t.id ?? nom] = nom;
     }
-    final offre = await pc.createOffer();
+    // 🐛 `{}` ET NON RIEN (24/12/2026). Sans options, le module demande « recevoir
+    // un son et une image » : deux lignes vides s'ouvraient, sans auteur connu.
+    // Le relais y rangeait ensuite la voix et l'image de ceux qui étaient déjà
+    // là, et la ligne étant déjà ouverte, plus rien ne nous l'annonçait : celui
+    // qui entrait ne voyait que leurs photos, écran partagé compris.
+    final offre = await pc.createOffer(const <String, dynamic>{});
     await pc.setLocalDescription(offre);
 
     final declarees = <Map<String, String>>[];
@@ -709,6 +718,12 @@ class WebrtcSfu implements MoteurMedia {
     final offre = r.offre;
     if (offre == null) return;
     await _repondre(pc, sessionId, offre);
+    // Une ligne ouverte avant qu'on sache à qui elle servirait : son arrivée ne
+    // sera plus annoncée, on la range maintenant.
+    for (final p in r.pistes) {
+      final e = _sansAuteur.remove(p.mid);
+      if (e != null) unawaited(_poserQuandPrete(pc, p.mid, p.userId, e));
+    }
     traceAppel("SFU : reçu ${r.pistes.map((p) => "${p.userId}/${p.nom}").join(", ")}");
   }
 
@@ -717,8 +732,10 @@ class WebrtcSfu implements MoteurMedia {
     final auteur = mid == null ? null : _auteurDuMid[mid];
     if (mid == null || auteur == null) {
       traceAppel("SFU : piste reçue sans auteur connu (mid=$mid)");
+      if (mid != null) _sansAuteur[mid] = e;
       return;
     }
+    _sansAuteur.remove(mid);
     unawaited(_poserQuandPrete(pc, mid, auteur, e));
   }
 
@@ -761,6 +778,15 @@ class WebrtcSfu implements MoteurMedia {
   /// pour que l'écran n'ait qu'un flux par participant, comme en mesh.
   Future<void> _rangerPiste(String auteur, MediaStreamTrack piste, List<MediaStream> flux) async {
     final actuel = _flux[auteur];
+    // La voix et l'image d'un même flux arrivent en deux annonces : à la seconde,
+    // la piste y est déjà. La « remplacer » par elle-même couperait la voix.
+    if (actuel != null &&
+        flux.any((f) => f.id == actuel.id && f.ownerTag == actuel.ownerTag) &&
+        actuel.getTracks().any((t) => t.id == piste.id)) {
+      onPeerReconnected?.call(auteur);
+      onUpdated();
+      return;
+    }
     final remplacees =
         actuel?.getTracks().where((t) => t.kind == piste.kind).toList() ?? const <MediaStreamTrack>[];
     try {
