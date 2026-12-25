@@ -7,6 +7,7 @@ import 'package:alanya_telecom/alanya_telecom.dart';
 import '../../core/call_foreground_service.dart';
 import '../../core/call_permissions.dart';
 import '../../core/debug_overlay.dart';
+import '../../core/proximite_appel.dart';
 import '../../core/realtime_client.dart';
 import '../../core/ringtone_service.dart';
 import '../../models/meeting.dart';
@@ -849,9 +850,30 @@ class MeetingController extends ChangeNotifier {
       connectedSince = DateTime.now();
       // Démarré ICI et non dans join : tant que le flux local n'est pas prêt,
       // il n'y a rien à protéger. Ne fait rien hors Android.
+      //
+      // 🐛 `video:` MANQUAIT (25/12/2026). Sans ce type, Android retire
+      // l'accès à la caméra dès qu'on quitte l'écran — fenêtre flottante
+      // comprise. Les appels le passent depuis le 06/11 ; les réunions, non,
+      // alors qu'elles filment tout autant.
       CallForegroundService.demarrer(
         titre: activeObjet ?? "Réunion en cours",
+        video: activeIsVideo,
       );
+      /*
+       * 🐛 L'ÉCRAN SE METTAIT EN VEILLE EN PLEINE RÉUNION (user, 25/12/2026).
+       *
+       * Le correctif existait depuis le 30/10 — mais seulement pour les appels
+       * à deux : `garderEcranAllume` n'était appelé que par `call_controller`.
+       * Une réunion vidéo subissait donc exactement ce qu'on avait réparé
+       * ailleurs : Android coupe la caméra à la mise en veille, et les autres
+       * voient une image figée jusqu'au prochain toucher.
+       *
+       * VIDÉO SEULEMENT, comme pour les appels. Dans une réunion audio il n'y
+       * a pas de caméra à protéger, le service de premier plan suffit à tenir
+       * le son — et garder l'écran allumé une heure pour rien coûterait la
+       * batterie de quelqu'un qui écoute, téléphone posé.
+       */
+      unawaited(ProximiteAppel.garderEcranAllume(activeIsVideo));
     }
     notifyListeners();
   }
@@ -1456,6 +1478,16 @@ class MeetingController extends ChangeNotifier {
   }
 
   void _clear() {
+    /*
+     * ⚠️ LE RELÂCHEMENT EST ICI, ET NON DANS CHAQUE SORTIE. On quitte une
+     * réunion par quatre chemins — `leave`, `meeting_ended`, `meeting_kicked`,
+     * et le démontage silencieux — et tous passent par ici. Le poser dans les
+     * quatre reviendrait à l'oublier dans le cinquième.
+     *
+     * Relâcher un verrou qu'on ne tient pas ne fait rien : `ProximiteAppel`
+     * suit son propre état.
+     */
+    unawaited(ProximiteAppel.garderEcranAllume(false));
     _stopTicker();
     isActive = false;
     activeMeetingId = null;
