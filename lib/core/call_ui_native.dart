@@ -6,6 +6,7 @@ import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 
 import '../l10n/app_localizations.dart';
+import 'appel_natif_plausible.dart';
 import 'appel_natif_prefs.dart';
 import 'push_service.dart';
 import 'token_storage.dart';
@@ -207,15 +208,6 @@ class CallUiNative {
     } catch (_) {}
   }
 
-  /// Âge maximal d'une entrée non acceptée pour être reprise au démarrage :
-  /// au-delà de la sonnerie (60 s) et d'une marge, c'est un débris.
-  static const _ageMaxNonAccepte = Duration(seconds: 90);
-
-  /// Âge maximal d'une entrée acceptée : passé ce délai, le processus est
-  /// mort en plein appel, et reprendre l'acceptation produirait un appel
-  /// fantôme.
-  static const _ageMaxAccepte = Duration(minutes: 3);
-
   /// L'appel CallKit le plus récent ET plausible, ou `null` — comme
   /// `getActiveCall` dans l'application de référence. Sert au démarrage à
   /// froid et au retour au premier plan :
@@ -230,13 +222,16 @@ class CallUiNative {
       final maintenant = DateTime.now().millisecondsSinceEpoch;
       for (final c in appels) {
         final extra = c.extra ?? const {};
-        final shownAt = int.tryParse('${extra['shownAt'] ?? ''}') ?? 0;
-        if (shownAt > 0) {
-          final age = maintenant - shownAt;
-          final ageMax = c.isAccepted
-              ? _ageMaxAccepte.inMilliseconds
-              : _ageMaxNonAccepte.inMilliseconds;
-          if (age > ageMax) continue;
+        final shownAt = heureAffichageAppel(extra['shownAt']);
+        // Trop vieille, ou SANS heure : le reste d'un ancien appel.
+        if (shownAt == null ||
+            !appelNatifPlausible(
+              affichee: shownAt,
+              accepte: c.isAccepted,
+              maintenant: maintenant,
+            )) {
+          debugPrint("[CallUiNative] reste d'un ancien appel ignoré : ${c.id}");
+          continue;
         }
         if (meilleur == null || shownAt > meilleurShownAt) {
           meilleur = c;
