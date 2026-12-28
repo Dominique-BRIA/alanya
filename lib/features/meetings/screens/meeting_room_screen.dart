@@ -13,6 +13,7 @@ import '../../../widgets/contact_picker_sheet.dart';
 import '../../auth/auth_controller.dart';
 import '../meeting_controller.dart';
 import '../meetings_repository.dart';
+import '../widgets/commandes_salle.dart';
 import '../widgets/reactions_salle.dart';
 import '../widgets/tuile_demande.dart';
 import '../../../models/meeting.dart';
@@ -70,6 +71,24 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
 
   /// La rangée des émojis est ouverte, au-dessus des commandes.
   bool _choixReaction = false;
+
+  /// Les commandes du bas se cachent seules, pour laisser la place aux vidéos.
+  ///
+  /// Elles restent là en réunion audio et quand on est seul : il n'y a alors
+  /// rien à agrandir. Avec un lecteur d'écran aussi, qui ne « touche » pas
+  /// l'image pour les ramener.
+  late final CommandesMasquables _commandes = CommandesMasquables(
+    peutCacher: () {
+      final ctrl = _mc;
+      return mounted &&
+          !_joining &&
+          !_choixReaction &&
+          ctrl != null &&
+          ctrl.activeIsVideo &&
+          ctrl.peerIds.isNotEmpty &&
+          !MediaQuery.accessibleNavigationOf(context);
+    },
+  );
 
   /// Le présentateur vu au dernier rendu : une nouvelle présentation passe en
   /// grand d'elle-même.
@@ -523,6 +542,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     _coupuresSub?.cancel();
     _refusSub?.cancel();
     _exclusionSub?.cancel();
+    _commandes.dispose();
     _camerasPleinesSub?.cancel();
     // L'écran disparaît : le bandeau global reprend si la réunion continue.
     // On ne quitte PAS la réunion ici — c'est le rôle du bouton rouge.
@@ -566,15 +586,48 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                       children: [
                         _buildHeader(),
                         _buildMainsLevees(),
-                        Expanded(child: _avecReactions(_buildVideoGrid())),
-                        if (_choixReaction)
-                          ChoixReaction(
-                            onChoix:
-                                context.read<MeetingController>().envoyerReaction,
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _commandes.basculer,
+                            child: _avecReactions(_buildVideoGrid()),
                           ),
-                        _buildControls(),
+                        ),
+                        _buildBas(),
                       ],
                     ),
+        ),
+      ),
+    );
+  }
+
+  /// Le bas de l'écran : les émojis s'ils sont ouverts, et les commandes, qui
+  /// se replient quand on ne touche plus à rien.
+  Widget _buildBas() {
+    return Listener(
+      // Tout appui sur la barre la garde affichée.
+      onPointerDown: (_) => _commandes.montrer(),
+      child: ListenableBuilder(
+        listenable: _commandes,
+        builder: (context, _) => AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          alignment: Alignment.topCenter,
+          child: !_commandes.visibles
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_choixReaction)
+                      ChoixReaction(
+                        onChoix: (emoji) {
+                          context.read<MeetingController>().envoyerReaction(emoji);
+                          setState(() => _choixReaction = false);
+                        },
+                      ),
+                    _buildControls(),
+                  ],
+                ),
         ),
       ),
     );
@@ -641,6 +694,28 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                 ),
               ],
             ),
+          ),
+          // Lever la main : en haut, à côté des membres (29/12/2026).
+          ListenableBuilder(
+            listenable: context.read<MeetingController>(),
+            builder: (_, __) {
+              final ctrl = context.read<MeetingController>();
+              final levee = ctrl.myHandRaised;
+              return IconButton(
+                tooltip: tr(context, 'meet_hand'),
+                isSelected: levee,
+                style: levee
+                    ? IconButton.styleFrom(
+                        backgroundColor:
+                            AlanyaColors.gold.withValues(alpha: 0.22))
+                    : null,
+                icon: Icon(
+                  levee ? Icons.back_hand : Icons.back_hand_outlined,
+                  color: levee ? AlanyaColors.gold : Colors.white,
+                ),
+                onPressed: ctrl.toggleHandRaised,
+              );
+            },
           ),
           // Bouton participants
           IconButton(
@@ -881,12 +956,14 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
 
         if (total <= 1) {
           // Seul dans la réunion
-          return Center(
+          // `Expanded` : ma vidéo prend toute la hauteur qu'on lui laisse, il
+          // faut donc lui en donner une.
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                _localVideo(isLarge: true),
-                const SizedBox(height: 16),
+                Expanded(child: _localVideo(isLarge: true)),
+                const SizedBox(height: 12),
                 Text(tr(context, 'meet_waiting_others'),
                     style: const TextStyle(color: Colors.white54)),
               ],
@@ -920,26 +997,38 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
         final rows = (cases / cols).ceil();
         final tiles = <Widget>[
           GestureDetector(
-            onTap: () => setState(() => _agrandi = _moi),
+            onTap: () => _commandes
+                .toucher(() => setState(() => _agrandi = _moi)),
             child: _localVideo(isLarge: false),
           ),
           for (final id in visibles)
             GestureDetector(
-              onTap: () => setState(() => _agrandi = id),
+              onTap: () => _commandes
+                          .toucher(() => setState(() => _agrandi = id)),
               child: _remoteVideoTile(id),
             ),
           if (deborde) _caseAutres(total - _cartesMax, rond: false),
         ];
-        return GridView.builder(
-          padding: const EdgeInsets.all(8),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cols,
-            mainAxisSpacing: 4,
-            crossAxisSpacing: 4,
-            childAspectRatio: rows == 1 ? 1.5 : 1.0,
-          ),
-          itemCount: tiles.length,
-          itemBuilder: (_, i) => tiles[i],
+        // Les cases remplissent la hauteur : quand les commandes se cachent,
+        // leur place revient aux vidéos. Bornées, pour rester des visages.
+        return LayoutBuilder(
+          builder: (_, c) {
+            final largeur = (c.maxWidth - 16 - 4 * (cols - 1)) / cols;
+            final hauteur = (c.maxHeight - 16 - 4 * (rows - 1)) / rows;
+            return GridView.builder(
+              padding: const EdgeInsets.all(8),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols,
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+                childAspectRatio: hauteur <= 0
+                    ? 1
+                    : (largeur / hauteur).clamp(0.55, 1.5).toDouble(),
+              ),
+              itemCount: tiles.length,
+              itemBuilder: (_, i) => tiles[i],
+            );
+          },
         );
       },
     );
@@ -1160,7 +1249,8 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
               fit: StackFit.expand,
               children: [
                 GestureDetector(
-                  onTap: () => setState(() => _pleinEcran = true),
+                  onTap: () => _commandes
+                      .toucher(() => setState(() => _pleinEcran = true)),
                   child: _grandCadre(ctrl, vedette),
                 ),
                 Positioned(
@@ -1204,7 +1294,8 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(4),
                     child: GestureDetector(
-                      onTap: () => setState(() => _agrandi = id),
+                      onTap: () => _commandes
+                          .toucher(() => setState(() => _agrandi = id)),
                       child: id == _moi
                           ? _localVideo(isLarge: false)
                           : _remoteVideoTile(id),
@@ -1355,6 +1446,17 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
       children: [
         child,
         _cadreParole(ctrl.jeParle, isLarge ? 16 : 12),
+        // Les commandes se cachent : mon micro coupé doit rester visible.
+        if (ctrl.isMuted)
+          const Positioned(
+            right: 6,
+            bottom: 6,
+            child: CircleAvatar(
+              radius: 12,
+              backgroundColor: Colors.red,
+              child: Icon(Icons.mic_off, color: Colors.white, size: 14),
+            ),
+          ),
         if (ctrl.myHandRaised)
           Positioned(
             left: 6,
@@ -1514,163 +1616,29 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
       listenable: context.read<MeetingController>(),
       builder: (_, __) {
         final ctrl = context.read<MeetingController>();
-        return Container(
-          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
-          child: Wrap(
-            alignment: WrapAlignment.spaceEvenly,
-            spacing: 16,
-            runSpacing: 12,
-            children: [
-              // Micro
-              _controlButton(
-                icon: ctrl.isMuted ? Icons.mic_off : Icons.mic,
-                label: ctrl.isMuted ? tr(context, 'meet_unmute') : tr(context, 'meet_mute'),
-                isActive: !ctrl.isMuted,
-                onTap: ctrl.toggleMute,
-              ),
-              // Caméra (vidéo uniquement)
-              if (ctrl.activeIsVideo)
-                _controlButton(
-                  icon: ctrl.isCameraOff ? Icons.videocam_off : Icons.videocam,
-                  // Quatre caméras au plus : on attend l'accord du serveur.
-                  label: ctrl.demandeCamera
-                      ? tr(context, 'meet_cam_asking')
-                      : ctrl.isCameraOff
-                          ? tr(context, 'camera_off')
-                          : tr(context, 'meet_camera'),
-                  isActive: !ctrl.isCameraOff,
-                  // Mon écran tient ma ligne vidéo : pas les deux à la fois.
-                  onTap: ctrl.partageParMoi
-                      ? () => showAppSnackBar(tr(context, 'meet_share_camera'))
-                      : ctrl.toggleCamera,
-                ),
-              // Bascule caméra avant/arrière (vidéo uniquement)
-              if (ctrl.activeIsVideo)
-                _controlButton(
-                  icon: Icons.cameraswitch,
-                  label: tr(context, 'meet_flip_camera'),
-                  // Actif pour signaler que le bouton est utilisable (il
-                  // paraissait désactivé avec son fond gris).
-                  isActive: true,
-                  onTap: () => ctrl.switchCamera(),
-                ),
-              // Partager l'écran du téléphone (28/12/2026)
-              if (ctrl.partagePossible)
-                _controlButton(
-                  icon: ctrl.partageParMoi
-                      ? Icons.stop_screen_share
-                      : Icons.screen_share,
-                  label: tr(context,
-                      ctrl.partageParMoi ? 'meet_share_stop' : 'meet_share_screen'),
-                  isActive: true,
-                  onTap: ctrl.basculerPartage,
-                ),
-              // Haut-parleur
-              _controlButton(
-                icon: ctrl.isSpeakerOn ? Icons.volume_up : Icons.volume_off,
-                label: tr(context, 'meet_speaker'),
-                isActive: ctrl.isSpeakerOn,
-                onTap: () => ctrl.toggleSpeaker(),
-              ),
-              // Lever la main
-              _controlButton(
-                icon: ctrl.myHandRaised
-                    ? Icons.back_hand
-                    : Icons.back_hand_outlined,
-                label: tr(context, 'meet_hand'),
-                isActive: ctrl.myHandRaised,
-                onTap: ctrl.toggleHandRaised,
-              ),
-              // Réagir
-              _controlButton(
-                icon: _choixReaction
-                    ? Icons.add_reaction
-                    : Icons.add_reaction_outlined,
-                label: tr(context, 'meet_react'),
-                isActive: _choixReaction,
-                onTap: () => setState(() => _choixReaction = !_choixReaction),
-              ),
-              // L'ORGANISATEUR COUPE TOUT LE MONDE (23/12/2026). Chacun peut
-              // se rallumer ensuite ; lui garde son micro et sa caméra.
-              if (ctrl.jeSuisOrganisateur)
-                _controlButton(
-                  icon: Icons.voice_over_off,
-                  label: tr(context, 'meet_mute_all'),
-                  isActive: true,
-                  onTap: () {
-                    ctrl.couperTout("audio");
-                    showAppSnackBar(tr(context, 'meet_mute_all_done'));
-                  },
-                ),
-              if (ctrl.jeSuisOrganisateur && widget.isVideo)
-                _controlButton(
-                  icon: Icons.videocam_off_outlined,
-                  label: tr(context, 'meet_cams_off_all'),
-                  isActive: true,
-                  onTap: () {
-                    ctrl.couperTout("video");
-                    showAppSnackBar(tr(context, 'meet_cams_off_all_done'));
-                  },
-                ),
-              // Quitter
-              _controlButton(
-                icon: Icons.call_end,
-                label: tr(context, 'meet_leave'),
-                isActive: false,
-                isLeave: true,
-                onTap: _leave,
-              ),
-            ],
-          ),
+        final video = ctrl.activeIsVideo;
+        final arreterDAbord = tr(context, 'meet_share_camera');
+        return CommandesSalle(
+          microCoupe: ctrl.isMuted,
+          onMicro: ctrl.toggleMute,
+          cameraEteinte: ctrl.isCameraOff,
+          demandeCamera: ctrl.demandeCamera,
+          // Mon écran tient ma ligne vidéo : pas les deux à la fois.
+          onCamera: !video
+              ? null
+              : ctrl.partageParMoi
+                  ? () => showAppSnackBar(arreterDAbord)
+                  : ctrl.toggleCamera,
+          onRetourner: video ? () => ctrl.switchCamera() : null,
+          partageEnCours: ctrl.partageParMoi,
+          onPartage: ctrl.partagePossible ? ctrl.basculerPartage : null,
+          hautParleur: ctrl.isSpeakerOn,
+          onHautParleur: () => ctrl.toggleSpeaker(),
+          reactionsOuvertes: _choixReaction,
+          onReagir: () => setState(() => _choixReaction = !_choixReaction),
+          onQuitter: _leave,
         );
       },
-    );
-  }
-
-  Widget _controlButton({
-    required IconData icon,
-    required String label,
-    required bool isActive,
-    required VoidCallback onTap,
-    bool isLeave = false,
-  }) {
-    final bgColor = isLeave
-        ? Colors.red
-        : isActive
-            ? Colors.white.withValues(alpha: 0.15)
-            : Colors.white.withValues(alpha: 0.08);
-    final iconColor = isLeave
-        ? Colors.white
-        : isActive
-            ? Colors.white
-            : Colors.white54;
-
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: bgColor,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: iconColor, size: 26),
-          ),
-          const SizedBox(height: 6),
-          // Largeur bornée : « Couper tous les micros » passe sur deux lignes
-          // au lieu d'écarter toute la barre.
-          SizedBox(
-            width: 76,
-            child: Text(label,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                style: const TextStyle(color: Colors.white70, fontSize: 11)),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1865,6 +1833,8 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
             // attente que l'organisateur tranche. Le serveur ne rend cette
             // liste qu'à qui elle regarde — elle est donc vide pour les autres.
             final demandes = ctrl.demandesEnAttente;
+            final microsCoupes = tr(context, 'meet_mute_all_done');
+            final camerasCoupees = tr(context, 'meet_cams_off_all_done');
             return SafeArea(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1912,6 +1882,24 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                       ],
                     ),
                   ),
+                  // L'ORGANISATEUR COUPE TOUT LE MONDE (23/12/2026). Chacun peut
+                  // se rallumer ensuite ; lui garde son micro et sa caméra. La
+                  // feuille se referme : le message s'affiche dessous.
+                  if (ctrl.jeSuisOrganisateur)
+                    CouperTout(
+                      onMicros: () {
+                        Navigator.of(ctx).pop();
+                        ctrl.couperTout("audio");
+                        showAppSnackBar(microsCoupes);
+                      },
+                      onCameras: !widget.isVideo
+                          ? null
+                          : () {
+                              Navigator.of(ctx).pop();
+                              ctrl.couperTout("video");
+                              showAppSnackBar(camerasCoupees);
+                            },
+                    ),
                   Flexible(
                     child: ListView(
                       shrinkWrap: true,
