@@ -9,7 +9,8 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * FENETRE FLOTTANTE DU SYSTEME pendant un appel video (06/11/2026), comme
+ * FENETRE FLOTTANTE DU SYSTEME pendant un appel video (06/11/2026) ou une
+ * reunion video (28/12/2026), comme
  * WhatsApp : on quitte l'application, l'image du correspondant reste a l'ecran
  * dans une petite fenetre au-dessus des autres applications.
  * Canal : `alanya/pip`.
@@ -35,6 +36,9 @@ object PipBridge {
     /** Un appel video est en cours : quitter l'application ouvre la fenetre. */
     private var eligible = false
 
+    /** On y montre un ecran partage : la fenetre est couchee. */
+    private var paysage = false
+
     private val supporte: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
 
@@ -49,6 +53,7 @@ object PipBridge {
                 when (call.method) {
                     "setEligible" -> {
                         eligible = call.argument<Boolean>("eligible") ?: false
+                        paysage = call.argument<Boolean>("paysage") ?: false
                         appliquerParametres()
                         result.success(supporte)
                     }
@@ -64,6 +69,7 @@ object PipBridge {
         canal = null
         activite = null
         eligible = false
+        paysage = false
     }
 
     /**
@@ -85,9 +91,10 @@ object PipBridge {
     }
 
     private fun parametres(): PictureInPictureParams {
-        // Portrait 9:16 : l'image d'un telephone tenu droit.
+        // Portrait 9:16 : l'image d'un telephone tenu droit. Couchee, 16:9,
+        // pour un ecran partage : debout, on n'y lirait rien.
         val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(9, 16))
+            .setAspectRatio(if (paysage) Rational(16, 9) else Rational(9, 16))
         if (entreeAutoSupportee) builder.setAutoEnterEnabled(eligible)
         return builder.build()
     }

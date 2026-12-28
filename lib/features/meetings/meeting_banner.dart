@@ -9,6 +9,7 @@ import 'package:alanya/theme/alanya_theme.dart';
 import 'meeting_controller.dart';
 import 'screens/meeting_room_screen.dart';
 import '../../l10n/app_localizations.dart';
+import '../calls/call_controller.dart';
 
 /// Bandeau global « réunion en cours » affiché par-dessus toutes les pages
 /// quand une réunion est active mais que l'écran de salle n'est pas affiché
@@ -27,6 +28,7 @@ class MeetingBanner extends StatefulWidget {
 class _MeetingBannerState extends State<MeetingBanner> {
   Timer? _ticker;
   StreamSubscription<MeetingRefus>? _refusSub;
+  StreamSubscription<PartageAlerte>? _partageSub;
 
   @override
   void initState() {
@@ -42,6 +44,16 @@ class _MeetingBannerState extends State<MeetingBanner> {
     super.didChangeDependencies();
     // Une seule souscription, même si les dépendances changent plusieurs fois.
     _refusSub ??= context.read<MeetingController>().refus.listen(_onRefus);
+    // Écouté ici et non dans la salle : on la quitte pour montrer autre chose.
+    _partageSub ??=
+        context.read<MeetingController>().alertesPartage.listen((alerte) {
+      if (!mounted) return;
+      showAppSnackBar(tr(
+          context,
+          alerte == PartageAlerte.arrete
+              ? 'meet_share_ended'
+              : 'meet_share_failed'));
+    });
   }
 
   /// Le serveur a refusé l'entrée ALORS QUE LA SALLE ÉTAIT RÉDUITE.
@@ -72,6 +84,7 @@ class _MeetingBannerState extends State<MeetingBanner> {
   void dispose() {
     _ticker?.cancel();
     _refusSub?.cancel();
+    _partageSub?.cancel();
     super.dispose();
   }
 
@@ -87,7 +100,13 @@ class _MeetingBannerState extends State<MeetingBanner> {
   @override
   Widget build(BuildContext context) {
     final mc = context.watch<MeetingController>();
-    final visible = mc.isActive && !mc.roomVisible;
+    // Réunion vidéo : c'est la petite fenêtre vidéo (`FenetreVideoReunion`) qui
+    // ramène à la salle. Le bandeau reste pendant un appel vidéo, qui occupe
+    // alors la petite fenêtre, et pendant que je partage mon écran.
+    final appelVideo =
+        context.select<CallController, bool>((c) => c.videoEtablie);
+    final visible =
+        mc.isActive && !mc.roomVisible && (!mc.fenetrePossible || appelVideo);
     if (!visible) return const SizedBox.shrink();
 
     final elapsed = _elapsed(mc.connectedSince);

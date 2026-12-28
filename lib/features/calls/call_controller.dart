@@ -329,11 +329,15 @@ class CallController extends ChangeNotifier with WidgetsBindingObserver {
   /// Android exige de le savoir AVANT l'appui sur Accueil — voir [FenetrePip].
   @override
   void notifyListeners() {
-    unawaited(FenetrePip.instance.definirEligible(activeCallId != null &&
-        activeType == "VIDEO" &&
-        activeRole == ActiveCallRole.ongoing));
+    unawaited(FenetrePip.instance.definirEligible(videoEtablie));
     super.notifyListeners();
   }
+
+  /// Un appel vidéo est en cours, décroché.
+  bool get videoEtablie =>
+      activeCallId != null &&
+      activeType == "VIDEO" &&
+      activeRole == ActiveCallRole.ongoing;
 
   /// Une liaison est dégradée : l'écran affiche « Connexion faible ».
   bool get connexionFaible => _mesh?.connexionFaible ?? false;

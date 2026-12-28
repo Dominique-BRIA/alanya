@@ -11,6 +11,9 @@ import '../../widgets/avatar_circle.dart';
 import 'call_controller.dart';
 import 'screens/active_call_screen.dart';
 
+/// Ce qui peut demander la fenêtre flottante du système.
+enum SourcePip { appel, reunion }
+
 /// LA FENÊTRE FLOTTANTE DU SYSTÈME (Android), pendant un appel vidéo
 /// (06/11/2026), comme WhatsApp : on quitte l'application, l'image du
 /// correspondant reste à l'écran au-dessus des autres applications.
@@ -26,8 +29,17 @@ class FenetrePip extends ChangeNotifier with WidgetsBindingObserver {
   static const _canal = MethodChannel('alanya/pip');
 
   bool _enFenetre = false;
-  bool _eligible = false;
   bool _branche = false;
+
+  /// Qui a besoin de la fenêtre en ce moment. Un appel et une réunion la
+  /// demandent chacun pour soi (28/12/2026) : un simple booléen laisserait le
+  /// contrôleur d'appels, qui dit « non » à chacun de ses changements, fermer
+  /// la fenêtre d'une réunion en cours.
+  final Set<SourcePip> _sources = {};
+  bool get _eligible => _sources.isNotEmpty;
+
+  /// La fenêtre est couchée : on y montre un écran partagé.
+  bool _paysage = false;
 
   /// L'application est affichée dans la fenêtre du système.
   bool get enFenetre => _enFenetre;
@@ -45,23 +57,34 @@ class FenetrePip extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  Future<void> definirEligible(bool eligible) async {
-    if (kIsWeb || _eligible == eligible) return;
-    _eligible = eligible;
+  Future<void> definirEligible(
+    bool eligible, {
+    SourcePip source = SourcePip.appel,
+    bool paysage = false,
+  }) async {
+    if (kIsWeb) return;
+    final avant = _eligible;
+    final change = eligible ? _sources.add(source) : _sources.remove(source);
+    // Un appel vidéo passe devant la réunion, et il est toujours debout.
+    final couche = !_sources.contains(SourcePip.appel) &&
+        (source == SourcePip.reunion ? eligible && paysage : _paysage);
+    if (!change && couche == _paysage) return;
+    _paysage = couche;
     try {
       _brancher();
       // L'observateur ne vit que le temps de l'appel vidéo, et son inscription
       // TARDIVE fait sa sûreté : voir [didPopRoute].
-      if (eligible) {
+      if (_eligible && !avant) {
         WidgetsBinding.instance.addObserver(this);
-      } else {
+      } else if (!_eligible && avant) {
         WidgetsBinding.instance.removeObserver(this);
         if (_enFenetre) {
           _enFenetre = false;
           notifyListeners();
         }
       }
-      await _canal.invokeMethod('setEligible', {'eligible': eligible});
+      await _canal.invokeMethod(
+          'setEligible', {'eligible': _eligible, 'paysage': _paysage});
     } on MissingPluginException {
       // Plateforme sans pont (tests, iOS pour l'instant) : pas de fenêtre.
     } catch (e) {
@@ -108,10 +131,6 @@ class FenetreVideoAppel extends StatefulWidget {
 class _FenetreVideoAppelState extends State<FenetreVideoAppel> {
   RTCVideoRenderer? _rendu;
   bool _renduPret = false;
-  Offset? _position;
-
-  static const _largeur = 112.0;
-  static const _hauteur = 160.0;
 
   @override
   void initState() {
@@ -155,9 +174,7 @@ class _FenetreVideoAppelState extends State<FenetreVideoAppel> {
   @override
   Widget build(BuildContext context) {
     final cc = context.watch<CallController>();
-    final videoEnCours = cc.activeCallId != null &&
-        cc.activeType == "VIDEO" &&
-        cc.activeRole == ActiveCallRole.ongoing;
+    final videoEnCours = cc.videoEtablie;
     final enFenetre = FenetrePip.instance.enFenetre && videoEnCours;
     final reduite = videoEnCours && !cc.callScreenVisible;
     if (!enFenetre && !reduite) return const SizedBox.shrink();
@@ -194,6 +211,38 @@ class _FenetreVideoAppelState extends State<FenetreVideoAppel> {
       return Positioned.fill(child: ColoredBox(color: Colors.black, child: image));
     }
 
+    return FenetreDeplacable(
+      onTap: () => PushService.navigatorKey.currentState?.push(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => const ActiveCallScreen(incoming: false),
+        ),
+      ),
+      child: image,
+    );
+  }
+}
+
+/// La petite fenêtre DANS l'application, qu'on déplace du doigt : celle d'un
+/// appel vidéo comme celle d'une réunion. À poser dans un [Stack].
+class FenetreDeplacable extends StatefulWidget {
+  const FenetreDeplacable({super.key, required this.onTap, required this.child});
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<FenetreDeplacable> createState() => _FenetreDeplacableState();
+}
+
+class _FenetreDeplacableState extends State<FenetreDeplacable> {
+  Offset? _position;
+
+  static const _largeur = 112.0;
+  static const _hauteur = 160.0;
+
+  @override
+  Widget build(BuildContext context) {
     final taille = MediaQuery.sizeOf(context);
     final marge = MediaQuery.paddingOf(context);
     final pos = _position ??
@@ -202,12 +251,7 @@ class _FenetreVideoAppelState extends State<FenetreVideoAppel> {
       left: pos.dx,
       top: pos.dy,
       child: GestureDetector(
-        onTap: () => PushService.navigatorKey.currentState?.push(
-          MaterialPageRoute(
-            fullscreenDialog: true,
-            builder: (_) => const ActiveCallScreen(incoming: false),
-          ),
-        ),
+        onTap: widget.onTap,
         onPanUpdate: (d) {
           setState(() {
             final p = (_position ?? pos) + d.delta;
@@ -221,7 +265,7 @@ class _FenetreVideoAppelState extends State<FenetreVideoAppel> {
           elevation: 8,
           borderRadius: BorderRadius.circular(14),
           clipBehavior: Clip.antiAlias,
-          child: SizedBox(width: _largeur, height: _hauteur, child: image),
+          child: SizedBox(width: _largeur, height: _hauteur, child: widget.child),
         ),
       ),
     );

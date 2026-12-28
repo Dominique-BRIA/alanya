@@ -8,17 +8,20 @@ import 'package:alanya_telecom/alanya_telecom.dart';
 import '../../core/call_foreground_service.dart';
 import '../../core/call_permissions.dart';
 import '../../core/debug_overlay.dart';
+import '../../core/partage_ecran.dart';
 import '../../core/proximite_appel.dart';
 import '../../core/realtime_client.dart';
 import '../../core/ringtone_service.dart';
 import '../../models/meeting.dart';
 import '../calls/calls_repository.dart';
 import '../calls/detecteur_parole.dart';
+import '../calls/fenetre_video.dart';
 import '../calls/moteur_media.dart';
 import '../calls/webrtc_group_mesh.dart';
 import '../calls/webrtc_peer_session.dart';
 import '../calls/webrtc_sfu.dart';
 import 'meetings_repository.dart';
+import 'widgets/reactions_salle.dart';
 
 /// Contrôleur GLOBAL de réunion, à l'image de [CallController] pour les appels.
 ///
@@ -129,6 +132,13 @@ class MeetingController extends ChangeNotifier {
   /// il faudrait décider de quand l'effacer. L'événement, lui, se consomme une
   /// fois et ne laisse rien derrière.
   Stream<void> get exclusions => _exclusions.stream;
+
+  /// Les réactions de la salle, une par une. Un flux et non un état : chacune
+  /// passe à l'écran puis s'efface, et rien n'est à relire ensuite.
+  Stream<ReactionSalle> get reactions => _reactions.stream;
+  final StreamController<ReactionSalle> _reactions =
+      StreamController<ReactionSalle>.broadcast();
+
   final StreamController<void> _exclusions = StreamController<void>.broadcast();
   final StreamController<MeetingRefus> _refus =
       StreamController<MeetingRefus>.broadcast();
@@ -454,6 +464,27 @@ class MeetingController extends ChangeNotifier {
     _rt.meetingExtend(id, base + prolongationSec);
   }
 
+  /// Une réunion vidéo est en cours, et le média est prêt.
+  bool get videoEtablie => isActive && activeIsVideo && connectedSince != null;
+
+  /// Pas de fenêtre flottante pendant que je partage mon écran : elle serait
+  /// montrée à tout le monde, par-dessus ce que je présente.
+  bool get fenetrePossible =>
+      videoEtablie && !partageParMoi && !_preparePartage;
+
+  /// Chaque changement dit au système si quitter l'application doit ouvrir la
+  /// fenêtre flottante. Android exige de le savoir AVANT l'appui sur Accueil :
+  /// voir [FenetrePip]. Couchée quand on y montre un écran partagé.
+  @override
+  void notifyListeners() {
+    unawaited(FenetrePip.instance.definirEligible(
+      fenetrePossible,
+      source: SourcePip.reunion,
+      paysage: presentateurId != null,
+    ));
+    super.notifyListeners();
+  }
+
   void setRoomVisible(bool v) {
     final avant = roomVisible;
     if (v) {
@@ -631,6 +662,7 @@ class MeetingController extends ChangeNotifier {
     if (demandeCamera) _rt.meetingCamera(id, true);
     _rt.meetingSync(id,
         camera: demandeCamera ? null : activeIsVideo && !isCameraOff,
+        partage: _preparePartage ? null : partageParMoi,
         diag: _diagImage);
     _diagImage = null;
     unawaited(_controlerMonImage());
@@ -821,6 +853,14 @@ class MeetingController extends ChangeNotifier {
     _rt.meetingHand(id, !myHandRaised);
   }
 
+  /// Envoie une réaction à la salle. Comme pour la main, rien n'est affiché
+  /// avant le retour du serveur.
+  void envoyerReaction(String emoji) {
+    final id = activeMeetingId;
+    if (id == null) return;
+    _rt.meetingReaction(id, emoji);
+  }
+
   /// Envoie un message dans le fil de la salle.
   ///
   /// ⚠️ RIEN N'EST AJOUTÉ LOCALEMENT, et c'est un changement de fond. Le
@@ -856,6 +896,8 @@ class MeetingController extends ChangeNotifier {
   /// serveur et n'ouvre la caméra qu'à son accord ([_handleMeetingCamera]).
   /// ÉTEINDRE rend la place tout de suite.
   void toggleCamera() {
+    // Mon écran tient ma ligne vidéo : pas les deux à la fois.
+    if (partageParMoi) return;
     final id = activeMeetingId;
     if (isCameraOff && id != null && camerasConnues) {
       if (demandeCamera) return;
@@ -868,6 +910,111 @@ class MeetingController extends ChangeNotifier {
       _rt.meetingCamera(id, false);
     }
     _poseCamera(allumee: isCameraOff);
+  }
+
+  // ── Mon écran partagé (28/12/2026) ────────────────────────────────────────
+
+  MediaStream? _ecran;
+  bool _preparePartage = false;
+  Timer? _veilleEcran;
+
+  /// Est-ce MOI qui montre mon écran ?
+  bool get partageParMoi => _ecran != null;
+
+  bool get partagePossible => PartageEcran.disponible && activeIsVideo;
+
+  /// Ce qui arrive à mon partage sans que je l'aie demandé.
+  Stream<PartageAlerte> get alertesPartage => _alertesPartage.stream;
+  final StreamController<PartageAlerte> _alertesPartage =
+      StreamController<PartageAlerte>.broadcast();
+
+  /// Montre mon écran à la salle, ou arrête.
+  ///
+  /// L'annonce part APRÈS l'image : elle ouvre le grand cadre chez les autres,
+  /// qui resterait vide entre les deux. Le serveur coupe alors toutes les
+  /// caméras, la mienne comprise.
+  Future<void> basculerPartage() async {
+    if (_preparePartage) return;
+    if (partageParMoi) return arreterPartage();
+    final id = activeMeetingId;
+    final moteur = _mesh;
+    if (id == null || moteur == null || !partagePossible) return;
+    _preparePartage = true;
+    // La demande d'accord d'Android passe par-dessus l'application : la fenêtre
+    // flottante ne doit pas s'ouvrir pour autant.
+    notifyListeners();
+    MediaStream? flux;
+    try {
+      flux = await PartageEcran.ouvrir(surArret: _partageInterrompu);
+      if (flux == null) return;
+      if (activeMeetingId == id && identical(moteur, _mesh)) {
+        await moteur.definirEcran(flux.getVideoTracks().first);
+      }
+      if (activeMeetingId != id || !identical(moteur, _mesh)) {
+        // La réunion s'est terminée pendant la mise en route.
+        await PartageEcran.fermer(flux);
+        return;
+      }
+      _ecran = flux;
+      // Une caméra demandée juste avant : le partage passe devant.
+      demandeCamera = false;
+      if (!isCameraOff) _poseCamera(allumee: false);
+      _rt.meetingScreen(id, true);
+      _veilleEcran = Timer.periodic(
+          const Duration(seconds: 1), (_) => _garderEcranVivant());
+      traceAppel("réunion : mon écran est partagé");
+    } catch (e) {
+      traceAppel("réunion : partage d'écran impossible ($e)");
+      if (flux != null) {
+        await moteur.definirEcran(null).catchError((_) {});
+        await PartageEcran.fermer(flux).catchError((_) {});
+      }
+      if (!_alertesPartage.isClosed) {
+        _alertesPartage.add(PartageAlerte.impossible);
+      }
+    } finally {
+      _preparePartage = false;
+      if (isActive) notifyListeners();
+    }
+  }
+
+  /// Arrête mon partage. [annoncer] : faux quand c'est le serveur qui l'a
+  /// arrêté, il l'a déjà dit à la salle. Ma caméra reste fermée : le serveur a
+  /// rendu sa place, il faut la redemander.
+  Future<void> arreterPartage({bool annoncer = true}) async {
+    final flux = _ecran;
+    if (flux == null) return;
+    _ecran = null;
+    _veilleEcran?.cancel();
+    final id = activeMeetingId;
+    if (annoncer && id != null) _rt.meetingScreen(id, false);
+    // Un nouveau partage attend que celui-ci soit rangé.
+    _preparePartage = true;
+    notifyListeners();
+    try {
+      await _mesh?.definirEcran(null).catchError((_) {});
+      await PartageEcran.fermer(flux).catchError((_) {});
+    } finally {
+      _preparePartage = false;
+      if (isActive) notifyListeners();
+    }
+  }
+
+  /// Arrêté depuis la barre d'état d'Android, ou par le verrouillage.
+  void _partageInterrompu() {
+    if (!partageParMoi) return;
+    unawaited(arreterPartage());
+    if (!_alertesPartage.isClosed) _alertesPartage.add(PartageAlerte.arrete);
+  }
+
+  /// Un écran immobile n'envoie rien : qui entre ne verrait qu'un cadre vide.
+  Future<void> _garderEcranVivant() async {
+    final moteur = _mesh;
+    bool? part;
+    try {
+      if (moteur is WebrtcSfu) part = await moteur.envoieVideo();
+    } catch (_) {}
+    if (part != true && partageParMoi) await PartageEcran.rafraichir();
   }
 
   /// Allume ou éteint vraiment ma piste vidéo, et l'annonce aux autres.
@@ -1152,6 +1299,10 @@ class MeetingController extends ChangeNotifier {
 
   Future<void> _stopMesh() async {
     _parole.arreter();
+    _veilleEcran?.cancel();
+    final ecran = _ecran;
+    _ecran = null;
+    if (ecran != null) unawaited(PartageEcran.fermer(ecran).catchError((_) {}));
     await _mesh?.close();
     _mesh = null;
     _iceServers = null;
@@ -1187,8 +1338,20 @@ class MeetingController extends ChangeNotifier {
       case "meeting_hand":
         _handleMeetingHand(e);
         break;
+      case "meeting_reaction":
+        _handleMeetingReaction(e);
+        break;
       case "meeting_screen":
         _handleMeetingScreen(e);
+        break;
+      case "meeting_screen_stop":
+        // Quelqu'un d'autre partage, ou il n'y a plus de place.
+        if (e["meetingId"] == activeMeetingId && partageParMoi) {
+          unawaited(arreterPartage(annoncer: false));
+          if (!_alertesPartage.isClosed) {
+            _alertesPartage.add(PartageAlerte.arrete);
+          }
+        }
         break;
       case "meeting_mute":
         _handleMeetingMute(e);
@@ -1390,6 +1553,8 @@ class MeetingController extends ChangeNotifier {
     if (myHandRaised) _rt.meetingHand(meetingId, true);
     // Une demande de caméra en cours a pu partir dans le vide : on la redit.
     if (demandeCamera) _rt.meetingCamera(meetingId, true);
+    // Mon écran était partagé avant la coupure : il reprend sa place.
+    if (partageParMoi) _rt.meetingScreen(meetingId, true, reprise: true);
     notifyListeners();
   }
 
@@ -1539,6 +1704,16 @@ class MeetingController extends ChangeNotifier {
       _raisedHands.remove(fromUserId);
     }
     notifyListeners();
+  }
+
+  /// Une réaction relayée par le serveur (`meeting_reaction`), la mienne
+  /// comprise.
+  void _handleMeetingReaction(Map<String, dynamic> e) {
+    if (e["meetingId"] != activeMeetingId) return;
+    final auteur = e["fromUserId"] as String?;
+    final emoji = e["emoji"] as String?;
+    if (auteur == null || !reactionsReunion.contains(emoji)) return;
+    _reactions.add(ReactionSalle(emoji!, auteur == myUserId ? null : auteur));
   }
 
   /// L'organisateur a coupé le micro ou la caméra de quelqu'un
@@ -1727,8 +1902,7 @@ class MeetingController extends ChangeNotifier {
   /// de la barre d'outils ou de la dernière colonne du tableau qu'on partageait
   /// justement.
   ///
-  /// Le mobile n'ÉMET pas de partage — flutter_webrtc ne l'offre pas
-  /// simplement, et ce n'est pas demandé. Il ne fait que le recevoir.
+  /// Le mien revient aussi par ici : voir [basculerPartage].
   ///
   /// Le serveur rejoue ce message à qui entre au milieu d'une présentation : le
   /// nouveau venu sait donc lui aussi ce qu'il regarde.
@@ -1803,11 +1977,16 @@ class MeetingController extends ChangeNotifier {
     _camerasPleines.close();
     _refus.close();
     _exclusions.close();
+    _reactions.close();
+    _alertesPartage.close();
     _compositions.close();
     _stopMesh();
     super.dispose();
   }
 }
+
+/// Ce qui arrive à mon partage d'écran sans que je l'aie demandé.
+enum PartageAlerte { arrete, impossible }
 
 /// Franchissement d'un seuil de la durée prévue d'une réunion.
 enum MeetingAlerte {

@@ -13,6 +13,7 @@ import '../../../widgets/contact_picker_sheet.dart';
 import '../../auth/auth_controller.dart';
 import '../meeting_controller.dart';
 import '../meetings_repository.dart';
+import '../widgets/reactions_salle.dart';
 import '../widgets/tuile_demande.dart';
 import '../../../models/meeting.dart';
 import '../../../l10n/app_localizations.dart';
@@ -66,6 +67,9 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
 
   /// Le grand cadre est ouvert en plein écran.
   bool _pleinEcran = false;
+
+  /// La rangée des émojis est ouverte, au-dessus des commandes.
+  bool _choixReaction = false;
 
   /// Le présentateur vu au dernier rendu : une nouvelle présentation passe en
   /// grand d'elle-même.
@@ -557,17 +561,39 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                 )
               // Plein écran : le grand cadre seul, sans en-tête ni boutons.
               : _pleinEcran
-                  ? _buildVideoGrid()
+                  ? _avecReactions(_buildVideoGrid())
                   : Column(
                       children: [
                         _buildHeader(),
                         _buildMainsLevees(),
-                        Expanded(child: _buildVideoGrid()),
+                        Expanded(child: _avecReactions(_buildVideoGrid())),
+                        if (_choixReaction)
+                          ChoixReaction(
+                            onChoix:
+                                context.read<MeetingController>().envoyerReaction,
+                          ),
                         _buildControls(),
                       ],
                     ),
         ),
       ),
+    );
+  }
+
+  /// Les réactions montent par-dessus la salle, en plein écran aussi.
+  Widget _avecReactions(Widget salle) {
+    final ctrl = context.read<MeetingController>();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        salle,
+        ReactionsFlottantes(
+          flux: ctrl.reactions,
+          nomDe: (id) => id == null
+              ? tr(context, 'you')
+              : ctrl.participantNames[id] ?? tr(context, 'meet_participant'),
+        ),
+      ],
     );
   }
 
@@ -1284,7 +1310,34 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     final ctrl = context.watch<MeetingController>();
     final stream = ctrl.localStream;
     final Widget child;
-    if (stream == null || ctrl.isCameraOff) {
+    if (ctrl.partageParMoi) {
+      // Pas mon propre écran : il se montrerait lui-même, à l'infini.
+      child = Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF2A2A2A),
+          borderRadius: BorderRadius.circular(isLarge ? 16 : 12),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.screen_share,
+                color: AlanyaColors.gold, size: isLarge ? 40 : 22),
+            const SizedBox(height: 6),
+            Flexible(
+              child: Text(
+                tr(context, 'meet_share_mine'),
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: Colors.white70, fontSize: isLarge ? 14 : 11),
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (stream == null || ctrl.isCameraOff) {
       child = _avatarPlaceholder(
         name: context.read<AuthController>().user?.pseudo ?? "Moi",
         isLarge: isLarge,
@@ -1486,7 +1539,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                           ? tr(context, 'camera_off')
                           : tr(context, 'meet_camera'),
                   isActive: !ctrl.isCameraOff,
-                  onTap: ctrl.toggleCamera,
+                  // Mon écran tient ma ligne vidéo : pas les deux à la fois.
+                  onTap: ctrl.partageParMoi
+                      ? () => showAppSnackBar(tr(context, 'meet_share_camera'))
+                      : ctrl.toggleCamera,
                 ),
               // Bascule caméra avant/arrière (vidéo uniquement)
               if (ctrl.activeIsVideo)
@@ -1497,6 +1553,17 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                   // paraissait désactivé avec son fond gris).
                   isActive: true,
                   onTap: () => ctrl.switchCamera(),
+                ),
+              // Partager l'écran du téléphone (28/12/2026)
+              if (ctrl.partagePossible)
+                _controlButton(
+                  icon: ctrl.partageParMoi
+                      ? Icons.stop_screen_share
+                      : Icons.screen_share,
+                  label: tr(context,
+                      ctrl.partageParMoi ? 'meet_share_stop' : 'meet_share_screen'),
+                  isActive: true,
+                  onTap: ctrl.basculerPartage,
                 ),
               // Haut-parleur
               _controlButton(
@@ -1513,6 +1580,15 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                 label: tr(context, 'meet_hand'),
                 isActive: ctrl.myHandRaised,
                 onTap: ctrl.toggleHandRaised,
+              ),
+              // Réagir
+              _controlButton(
+                icon: _choixReaction
+                    ? Icons.add_reaction
+                    : Icons.add_reaction_outlined,
+                label: tr(context, 'meet_react'),
+                isActive: _choixReaction,
+                onTap: () => setState(() => _choixReaction = !_choixReaction),
               ),
               // L'ORGANISATEUR COUPE TOUT LE MONDE (23/12/2026). Chacun peut
               // se rallumer ensuite ; lui garde son micro et sa caméra.

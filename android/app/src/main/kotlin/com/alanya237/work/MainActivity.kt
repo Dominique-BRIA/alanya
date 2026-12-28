@@ -102,6 +102,8 @@ class MainActivity : FlutterFragmentActivity() {
      */
     private var moteurFlutter: FlutterEngine? = null
 
+    private var partageEcran: PartageEcranBridge? = null
+
     /** « X a fait une capture d'écran » (29/10/2026) : voir DetecteurCapture. */
     private var detecteurCapture: DetecteurCapture? = null
 
@@ -110,6 +112,8 @@ class MainActivity : FlutterFragmentActivity() {
         moteurFlutter = flutterEngine
         // Fenetre flottante du systeme pendant un appel video (06/11/2026).
         PipBridge.attach(flutterEngine.dartExecutor.binaryMessenger, this)
+        // Partage d'ecran en reunion (28/12/2026).
+        partageEcran = PartageEcranBridge(flutterEngine, this)
         // Actions CallKit natives ↔ Flutter (refus, fin, retrait silencieux).
         CallNativeBridge.attach(flutterEngine.dartExecutor.binaryMessenger, this) { actif ->
             afficherParDessusVerrouillage(actif)
@@ -462,6 +466,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         runCatching { reglerCapteurProximite(false) }
         PipBridge.detach()
+        partageEcran?.detacher()
+        partageEcran = null
         super.onDestroy()
     }
 

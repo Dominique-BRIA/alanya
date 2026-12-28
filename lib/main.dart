@@ -57,6 +57,7 @@ import 'widgets/biometric_gate.dart';
 import 'features/media/media_repository.dart';
 import 'features/settings/ringtones_repository.dart';
 import 'features/blocked/blocked_repository.dart';
+import 'features/meetings/fenetre_reunion.dart';
 import 'features/meetings/meeting_banner.dart';
 import 'features/meetings/meeting_controller.dart';
 import 'features/meetings/meetings_repository.dart';
@@ -407,6 +408,7 @@ class AlanyaApp extends StatelessWidget {
             // Appel vidéo hors de son écran : petite fenêtre dans l'application,
             // ou l'image seule dans la fenêtre du système (06/11/2026).
             const FenetreVideoAppel(),
+            const FenetreVideoReunion(),
             const MeetingBanner(),
             // Par-dessus tout : le serveur est en maintenance.
             const EcranMaintenance(),

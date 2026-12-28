@@ -48,12 +48,31 @@ class CallForegroundService : Service() {
         const val EXTRA_TITRE = "titre"
         const val EXTRA_VIDEO = "video"
 
+        /** Ajoute ou retire le partage d'ecran a la communication en cours. */
+        const val ACTION_PARTAGE = "com.alanya237.work.APPEL_PARTAGE"
+        const val EXTRA_PARTAGE = "partage"
+
+        /** Le service tourne-t-il ? */
+        @Volatile
+        var enCours = false
+            private set
+
+        /** Appele une fois le partage accepte (`true`) ou refuse par le systeme. */
+        var surPartage: ((Boolean) -> Unit)? = null
+
         private const val CANAL = "appel_en_cours"
         private const val NOTIF_ID = 4242
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+
+    private var titre = "Appel en cours"
+    private var video = false
+    private var partage = false
+
+    /** Debut de la communication : le chronometre ne repart pas au partage. */
+    private var debut = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,10 +82,16 @@ class CallForegroundService : Service() {
                 arreteTout()
                 return START_NOT_STICKY
             }
-            else -> demarre(
-                intent?.getStringExtra(EXTRA_TITRE) ?: "Appel en cours",
-                intent?.getBooleanExtra(EXTRA_VIDEO, false) ?: false,
-            )
+            ACTION_PARTAGE -> {
+                partage = intent.getBooleanExtra(EXTRA_PARTAGE, false)
+                demarre()
+                if (partage) surPartage?.invoke(enCours)
+            }
+            else -> {
+                titre = intent?.getStringExtra(EXTRA_TITRE) ?: "Appel en cours"
+                video = intent?.getBooleanExtra(EXTRA_VIDEO, false) ?: false
+                demarre()
+            }
         }
         // START_NOT_STICKY : si le système tue quand même le service, il ne doit
         // PAS le relancer tout seul — l'appel, lui, sera bel et bien terminé, et
@@ -75,8 +100,9 @@ class CallForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun demarre(titre: String, video: Boolean) {
+    private fun demarre() {
         creeCanal()
+        if (debut == 0L) debut = System.currentTimeMillis()
 
         val ouvrir = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -88,10 +114,11 @@ class CallForegroundService : Service() {
 
         val notification: Notification = Notification.Builder(this, CANAL)
             .setContentTitle(titre)
-            .setContentText("Appel Alanya en cours")
+            .setContentText(if (partage) "Vous partagez votre écran" else "Appel Alanya en cours")
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setOngoing(true)
             .setUsesChronometer(true)
+            .setWhen(debut)
             .setContentIntent(pending)
             .build()
 
@@ -109,6 +136,23 @@ class CallForegroundService : Service() {
                 checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             ) {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
+            // PARTAGE D'ECRAN (28/12/2026) : Android exige ce type AVANT la
+            // capture. Refuse, on garde le service tel qu'il etait, et on le dit.
+            if (partage) {
+                try {
+                    startForeground(
+                        NOTIF_ID, notification,
+                        type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                    )
+                    enCours = true
+                    prendLesVerrous()
+                    return
+                } catch (e: Exception) {
+                    Log.w("CallForegroundService", "partage d'ecran refusé", e)
+                    partage = false
+                    surPartage?.invoke(false)
+                }
             }
             // 🐛 CRASH POSSIBLE (21/11/2026) : Android 14+ refuse un service
             // micro ou caméra que l'application ne peut pas tenir à ce moment
@@ -131,6 +175,7 @@ class CallForegroundService : Service() {
             startForeground(NOTIF_ID, notification)
         }
 
+        enCours = true
         prendLesVerrous()
     }
 
@@ -161,6 +206,9 @@ class CallForegroundService : Service() {
     }
 
     private fun arreteTout() {
+        enCours = false
+        partage = false
+        debut = 0L
         // Relâchés avant l'arrêt du service : après, le contexte peut avoir
         // disparu et les verrous resteraient pris jusqu'au redémarrage.
         try {

@@ -54,11 +54,8 @@ class _CallBannerState extends State<CallBanner> {
     final cc = context.watch<CallController>();
     // Appel vidéo établi : c'est la petite fenêtre vidéo (`FenetreVideoAppel`)
     // qui ramène à l'appel, et non plus le bandeau.
-    final videoEtablie = cc.activeCallId != null &&
-        cc.activeType == "VIDEO" &&
-        cc.activeRole == ActiveCallRole.ongoing;
     final visible =
-        cc.activeRole != null && !cc.callScreenVisible && !videoEtablie;
+        cc.activeRole != null && !cc.callScreenVisible && !cc.videoEtablie;
     if (!visible) return const SizedBox.shrink();
 
     // Le libellé suit la PHASE réelle de l'appel.

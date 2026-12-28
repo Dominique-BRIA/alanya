@@ -116,6 +116,17 @@ class WebrtcGroupMesh implements MoteurMedia {
     }
   }
 
+  MediaStreamTrack? _ecran;
+
+  @override
+  Future<void> definirEcran(MediaStreamTrack? ecran) async {
+    _ecran = ecran;
+    final camera = _local?.getVideoTracks().firstOrNull;
+    await Future.wait([
+      for (final s in _peers.values) s.definirEcran(ecran, camera),
+    ]);
+  }
+
   @override
   void relancerLesLiaisons() {
     for (final s in _peers.values) {
@@ -312,6 +323,9 @@ class WebrtcGroupMesh implements MoteurMedia {
     }
 
     await session.start();
+    // Il entre pendant que je partage mon écran.
+    final ecran = _ecran;
+    if (ecran != null) await session.definirEcran(ecran, null);
     // Décroché caméra coupée : le pair qui arrive doit le savoir tout de suite,
     // sinon il attend une image qui ne viendra pas (06/11/2026).
     if (isVideo && !_cameraEnabled) session.envoyerEtatCamera(false);

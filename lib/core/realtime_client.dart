@@ -561,6 +561,16 @@ class RealtimeClient extends ChangeNotifier {
         "levee": levee,
       });
 
+  /// Envoie une réaction : un émoji qui passe à l'écran de toute la salle.
+  ///
+  /// Le serveur la renvoie à l'auteur comme aux autres, n'accepte que sa
+  /// propre liste d'émojis, et ignore les rafales.
+  void meetingReaction(int meetingId, String emoji) => _send({
+        "type": "meeting_reaction",
+        "meetingId": meetingId,
+        "emoji": emoji,
+      });
+
   /// Demande à un participant de couper son micro ([media] = `"audio"`) ou sa
   /// caméra ([media] = `"video"`). Organisateur seul, contrôlé par le SERVEUR.
   ///
@@ -598,11 +608,24 @@ class RealtimeClient extends ChangeNotifier {
   /// (`meeting_etat`). [camera] nul : une demande est en cours, je ne me
   /// prononce pas. Jamais rejouée : un vieil état ferait pire que mieux.
   /// [diag] : pourquoi mon image ne partait plus, noté dans le journal du serveur.
-  void meetingSync(int meetingId, {bool? camera, String? diag}) => _send({
+  /// Annonce le début ou la fin de MON partage d'écran. [reprise] : il était
+  /// déjà en cours avant une coupure réseau, et reprend sa place.
+  void meetingScreen(int meetingId, bool partage, {bool reprise = false}) =>
+      _send({
+        "type": "meeting_screen",
+        "meetingId": meetingId,
+        "partage": partage,
+        if (reprise) "reprise": true,
+      });
+
+  void meetingSync(int meetingId,
+          {bool? camera, bool? partage, String? diag}) =>
+      _send({
         "type": "meeting_sync",
         "meetingId": meetingId,
         if (diag != null) "diag": diag,
         if (camera != null) "camera": camera,
+        if (partage != null) "partage": partage,
       });
 
   /// Demande (`allumee: true`) ou rend une place de caméra : quatre au plus

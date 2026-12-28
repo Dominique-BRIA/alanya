@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../core/debug_overlay.dart';
+import '../../core/partage_ecran.dart';
 
 /// Connexion WebRTC vers un seul pair (utilisée par le mesh de groupe).
 class WebrtcPeerSession {
@@ -88,6 +89,20 @@ class WebrtcPeerSession {
     await _preferH264();
     _reglageApresReponse = true;
     await _renegocier();
+  }
+
+  bool _ecranPartage = false;
+
+  /// Montre l'écran ([ecran]) à la place de la caméra, ou rend [camera].
+  Future<void> definirEcran(MediaStreamTrack? ecran, MediaStreamTrack? camera) async {
+    final pc = _pc;
+    if (pc == null) return;
+    _ecranPartage = ecran != null;
+    for (final s in await pc.getSenders()) {
+      if (s.track?.kind == "video") await s.replaceTrack(ecran ?? camera);
+    }
+    _emissionReglee = false;
+    await _reglerEmission();
   }
 
   /// Prévient le pair que l'appel passe en vidéo : son écran bascule, et lui
@@ -586,12 +601,14 @@ class WebrtcPeerSession {
           } else {
             e.maxBitrate = debitVideoMax;
             e.maxFramerate = cadenceVideoMax;
+            e.scaleResolutionDownBy = 1;
             e.priority = RTCPriorityType.low;
             e.networkPriority = RTCPriorityType.low;
           }
         }
         if (nature == "video") {
           parametres.degradationPreference = RTCDegradationPreference.BALANCED;
+          if (_ecranPartage) PartageEcran.reglerEncodage(parametres);
         }
         await emetteur.setParameters(parametres);
       }

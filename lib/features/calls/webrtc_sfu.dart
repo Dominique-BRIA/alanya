@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../../core/api_client.dart' show ApiException;
 import '../../core/authed_api.dart';
 import '../../core/debug_overlay.dart';
+import '../../core/partage_ecran.dart';
 import 'moteur_media.dart';
 import 'qualite_video.dart';
 import 'webrtc_group_mesh.dart';
@@ -367,12 +368,40 @@ class WebrtcSfu implements MoteurMedia {
     return avant < 0 ? null : paquets != avant;
   }
 
+  /// L'écran partagé, à la place de la caméra tant qu'il n'est pas nul.
+  MediaStreamTrack? _ecran;
+
+  /// Ce que notre ligne vidéo doit porter : l'écran, sinon la caméra.
+  MediaStreamTrack? get _image => _ecran ?? _local?.getVideoTracks().firstOrNull;
+
+  @override
+  Future<void> definirEcran(MediaStreamTrack? ecran) {
+    // Posé tout de suite : une connexion qui se rouvre entre-temps publiera
+    // déjà la bonne image.
+    _ecran = ecran;
+    return _enFile(() async {
+      final pc = _pc;
+      if (pc == null) return;
+      final image = _image;
+      RTCRtpSender? emetteur;
+      for (final s in await pc.getSenders()) {
+        if (s.track?.kind == "video") emetteur = s;
+      }
+      if (emetteur != null) {
+        if (emetteur.track?.id != image?.id) await emetteur.replaceTrack(image);
+        await _reglerEmission();
+      } else if (image != null) {
+        await _publierLocal([image]);
+      }
+    });
+  }
+
   /// Rouvre la caméra et la remet sur la même ligne. L'ancienne est fermée
   /// D'ABORD : Android refuse d'ouvrir deux fois le même objectif.
   Future<void> rouvrirCamera() => _enFile(() async {
         final pc = _pc;
         final local = _local;
-        if (pc == null || local == null) return;
+        if (pc == null || local == null || _ecran != null) return;
         final anciennes = local.getVideoTracks().toList();
         RTCRtpSender? emetteur;
         for (final s in await pc.getSenders()) {
@@ -593,7 +622,8 @@ class WebrtcSfu implements MoteurMedia {
     final local = _local;
     if (local != null) {
       try {
-        await _publierLocal([...local.getAudioTracks(), ...local.getVideoTracks()]);
+        final image = _image;
+        await _publierLocal([...local.getAudioTracks(), if (image != null) image]);
       } catch (_) {
         // À moitié ouverte, elle bloquait tout nouvel essai (`_pc` posé).
         _oublierConnexion();
@@ -684,12 +714,14 @@ class WebrtcSfu implements MoteurMedia {
           } else {
             e.maxBitrate = qualite.debitMax;
             e.maxFramerate = qualite.cadence;
+            e.scaleResolutionDownBy = 1;
             e.priority = RTCPriorityType.low;
             e.networkPriority = RTCPriorityType.low;
           }
         }
         if (nature == "video") {
           parametres.degradationPreference = RTCDegradationPreference.BALANCED;
+          if (_ecran != null) PartageEcran.reglerEncodage(parametres);
         }
         await emetteur.setParameters(parametres);
       }

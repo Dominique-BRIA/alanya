@@ -42,6 +42,12 @@ abstract class MoteurMedia {
   Future<void> rafraichirVideoLocale();
   Future<void> passerEnVideo({required bool camera, bool annoncer = false});
 
+  /// MONTRE L'ÉCRAN à la place de la caméra (28/12/2026), ou rend la caméra
+  /// si [ecran] est nul. Même ligne, aucune renégociation : les autres savent
+  /// ce qu'ils regardent par l'annonce `meeting_screen`. La piste n'entre pas
+  /// dans [localStream], que commandent les boutons de la caméra.
+  Future<void> definirEcran(MediaStreamTrack? ecran);
+
   /// Le réseau du téléphone a changé : relancer les liaisons.
   void relancerLesLiaisons();
 

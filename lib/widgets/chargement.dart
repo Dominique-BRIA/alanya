@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../theme/alanya_theme.dart';
@@ -102,23 +104,65 @@ class _SqueletteListeState extends State<SqueletteListe>
   }
 }
 
-/// La fine barre en haut d'un écran pendant que la version à jour arrive.
+/// La fine barre en haut d'un écran quand la version à jour TARDE à arriver.
+///
+/// Elle attend [delai] avant de se montrer (28/12/2026) : la copie du téléphone
+/// est déjà à l'écran, et une réponse rapide n'a rien à annoncer. La barre ne
+/// parle donc que d'une connexion lente.
 ///
 /// Elle garde sa place (2 points) même éteinte : son apparition ne doit pas
 /// pousser le contenu d'un cran — ce serait justement le saut qu'on évite.
-class BarreMiseAJour extends StatelessWidget {
+class BarreMiseAJour extends StatefulWidget {
   const BarreMiseAJour({super.key, required this.visible});
 
+  /// Une mise à jour est en cours.
   final bool visible;
+
+  static const delai = Duration(seconds: 2);
+
+  @override
+  State<BarreMiseAJour> createState() => _BarreMiseAJourState();
+}
+
+class _BarreMiseAJourState extends State<BarreMiseAJour> {
+  Timer? _attente;
+  bool _tarde = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.visible) _attendre();
+  }
+
+  @override
+  void didUpdateWidget(BarreMiseAJour ancien) {
+    super.didUpdateWidget(ancien);
+    if (widget.visible == ancien.visible) return;
+    _attente?.cancel();
+    _tarde = false;
+    if (widget.visible) _attendre();
+  }
+
+  void _attendre() {
+    _attente = Timer(BarreMiseAJour.delai, () {
+      if (mounted) setState(() => _tarde = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _attente?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       height: 2,
       child: AnimatedOpacity(
-        opacity: visible ? 1 : 0,
+        opacity: _tarde ? 1 : 0,
         duration: const Duration(milliseconds: 200),
-        child: visible
+        child: _tarde
             ? LinearProgressIndicator(
                 minHeight: 2,
                 backgroundColor: Colors.transparent,
