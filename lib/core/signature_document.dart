@@ -101,7 +101,9 @@ class SignatureSortie {
   }
 
   /// « 3F9A 0C1E 5B7D … » : le code tel qu'on le recopie depuis une photo.
-  String get codeLisible {
+  String get codeLisible => codeEnBlocs(code);
+
+  static String codeEnBlocs(String code) {
     final m = code.toUpperCase();
     return [
       for (var i = 0; i < m.length; i += 4)

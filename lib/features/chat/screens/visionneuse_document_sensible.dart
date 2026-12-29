@@ -12,6 +12,7 @@ import '../../../core/app_snackbar.dart';
 import '../../../core/authed_api.dart';
 import '../../../core/ecran_protege.dart';
 import '../../../core/infos_appareil.dart';
+import '../../../core/signature_document.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../services/e2ee/e2ee_media.dart';
 import '../../../widgets/media/bouton_telecharger.dart';
@@ -29,6 +30,9 @@ import '../sortie_document_sensible.dart';
 ///   18/10/2026 14:32 » court aux QUATRE BORDS (22/10 : elle couvrait toute la
 ///   page en mosaïque et gênait la lecture) — qui photographie l'écran
 ///   photographie aussi sa signature ;
+/// * sur une PHOTO, l'empreinte de cette lecture barre l'image en DIAGONALE
+///   (29/12/2026, user) : les bords se rognent, pas elle. Dans l'aperçu
+///   seulement — la copie enregistrée garde ses quatre bords ;
 /// * l'écran est protégé (`EcranProtege`) : ni capture, ni enregistrement ;
 /// * la consultation est tracée côté serveur.
 ///
@@ -60,6 +64,9 @@ class VisionneuseDocumentSensible extends StatefulWidget {
 class _VisionneuseDocumentSensibleState
     extends State<VisionneuseDocumentSensible> {
   String _signature = '';
+
+  /// L'empreinte de CETTE lecture, écrite sur la photo et notée au serveur.
+  final String _code = SignatureSortie.nouveauCode();
   bool _occupe = false;
   VideoPlayerController? _video;
 
@@ -112,6 +119,7 @@ class _VisionneuseDocumentSensibleState
         'mediaId': d.id,
         if (widget.convId != null) 'convId': widget.convId,
         'appareil': appareil,
+        if (_image) 'codeTrace': _code,
       });
     } catch (_) {
       // La trace ne doit jamais empêcher la lecture.
@@ -191,7 +199,15 @@ class _VisionneuseDocumentSensibleState
     } else if (_image) {
       contenu = InteractiveViewer(
         maxScale: 5,
-        child: Center(child: Image.file(widget.fichier)),
+        // Peinte sur l'IMAGE, pas sur l'écran : une photo de l'écran rognée à
+        // l'image garde les 32 caractères, et l'agrandissement les suit.
+        child: Center(
+          child: CustomPaint(
+            foregroundPainter:
+                Diagonale(SignatureSortie.codeEnBlocs(_code)),
+            child: Image.file(widget.fichier),
+          ),
+        ),
       );
     } else if (_estVideo) {
       contenu = _lecteurVideo();
@@ -240,6 +256,66 @@ class _VisionneuseDocumentSensibleState
       ]),
     );
   }
+}
+
+/// L'empreinte sur la diagonale d'une photo, de bas en haut : blanche cernée de
+/// noir comme les bords d'une copie (lisible sur tout fond), et transparente.
+/// Le même dessin que le web (`PhotoMarquee`).
+class Diagonale extends CustomPainter {
+  Diagonale(this.texte);
+
+  final String texte;
+
+  static const tailleMax = 34.0;
+
+  /// La part de la diagonale qu'occupe le texte.
+  static const part = 0.8;
+
+  /// La taille de police pour un cadre de [size], le texte mesurant
+  /// [largeurUnitaire] à la taille 1.
+  static double taillePour(Size size, double largeurUnitaire) => min(
+        tailleMax,
+        part *
+            sqrt(size.width * size.width + size.height * size.height) /
+            largeurUnitaire,
+      );
+
+  TextPainter _peintre(double taille, {bool contour = false}) => TextPainter(
+        text: TextSpan(
+          text: texte,
+          style: TextStyle(
+            fontSize: taille,
+            fontWeight: FontWeight.w700,
+            foreground: contour
+                ? (Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = taille * 0.14
+                  ..strokeJoin = StrokeJoin.round
+                  ..color = const Color(0x8C000000))
+                : (Paint()..color = const Color(0x9EFFFFFF)),
+          ),
+        ),
+        maxLines: 1,
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // L'image n'est pas encore décodée : son cadre est vide.
+    if (size.isEmpty) return;
+    final t = taillePour(size, _peintre(100).width / 100);
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.rotate(-atan2(size.height, size.width));
+    for (final contour in [true, false]) {
+      final p = _peintre(t, contour: contour);
+      p.paint(canvas, Offset(-p.width / 2, -p.height / 2));
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant Diagonale ancien) => ancien.texte != texte;
 }
 
 /// La signature écrite le long des quatre bords : en haut et en bas de gauche

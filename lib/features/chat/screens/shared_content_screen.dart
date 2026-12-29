@@ -140,7 +140,10 @@ class _SharedContentScreenState extends State<SharedContentScreen>
            */
           if (media.chiffre) {
             final d = fil.chiffreDe(m);
+            // Un document SENSIBLE ne s'ouvre que depuis la discussion : sa
+            // vignette le montrait ici en clair (29/12/2026).
             if (d != null &&
+                !d.sensible &&
                 (d.mime.startsWith('image/') || d.mime.startsWith('video/'))) {
               _media.add(_MediaEntry(media.id, '', '', d.nom ?? '',
                   d.mime.startsWith('video/'), d.dureeMs,

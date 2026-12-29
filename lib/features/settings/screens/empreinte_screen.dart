@@ -104,6 +104,7 @@ class _EmpreinteScreenState extends State<EmpreinteScreen> {
     'TELECHARGEMENT' => tr(context, 'emp_g_telechargement'),
     'PARTAGE' => tr(context, 'emp_g_partage'),
     'TRANSFERT' => tr(context, 'emp_g_transfert'),
+    'CONSULTATION' => tr(context, 'emp_g_consultation'),
     _ => code ?? '—',
   };
 
