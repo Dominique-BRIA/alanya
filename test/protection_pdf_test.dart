@@ -5,6 +5,7 @@ import 'dart:ui' show Rect;
 import 'package:alanya/core/detecteur_copie_signee.dart';
 import 'package:alanya/core/protection_pdf_copie.dart';
 import 'package:alanya/core/signature_document.dart';
+import 'package:alanya/features/chat/sortie_document_sensible.dart';
 import 'package:alanya/services/e2ee/e2ee_media.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
@@ -78,6 +79,25 @@ void main() {
       expect(d.toJson().containsKey('protection'), isFalse);
     });
 
+    test('impression interdite : le document ne sort pas, sinon il sort', () {
+      DescripteurMedia doc(Map<String, dynamic>? protection) =>
+          DescripteurMedia.depuisJson({
+            'id': 'm1',
+            'cle': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+            'empreinte': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+            'taille': 10,
+            'mime': 'application/pdf',
+            'sensible': true,
+            if (protection != null) 'protection': protection,
+          });
+      bool interdite(Map<String, dynamic>? p) =>
+          SortieDocumentSensible.interdite(doc(p));
+      expect(interdite({'imprimer': false, 'proprietaire': 'x'}), isTrue);
+      expect(interdite({'imprimer': true, 'proprietaire': 'x', 'ouverture': 'y'}), isFalse);
+      // Photo, vidéo, ou PDF envoyé avant la règle : aucune interdiction.
+      expect(interdite(null), isFalse);
+    });
+
     test('le propriétaire tiré au hasard est long et varié', () {
       final a = ProtectionPdf.proprietaireAuHasard();
       expect(a.length, 24);
@@ -111,6 +131,57 @@ void main() {
       final texte = PdfTextExtractor(ouvert).extractText();
       expect(texte, contains('83792376'));
       expect(texte, isNot(contains('AlanyaID')));
+      ouvert.dispose();
+    });
+
+    test('impression permise : elle demande quand même le propriétaire', () {
+      final sortie = protegerPdf(
+        CopiePdfProtegee(
+          octets: _pdfSource(),
+          protection: const ProtectionPdf(
+            imprimer: true,
+            ouverture: 'ouvre-moi',
+            proprietaire: 'proprio-42',
+          ),
+          coin: '0123',
+          meta: _meta,
+        ),
+      );
+      final dossier = Platform.environment['ALANYA_PDF_SORTIE'];
+      if (dossier != null) {
+        File('$dossier/mobile-permis.pdf').writeAsBytesSync(sortie);
+      }
+      final ouvert = PdfDocument(inputBytes: sortie, password: 'ouvre-moi');
+      expect(ouvert.security.permissions.toString(), isNot(contains('rint')));
+      ouvert.dispose();
+    });
+
+    test('un original verrouillé contre la modification repart protégé', () {
+      final verrou = PdfDocument(inputBytes: _pdfSource());
+      verrou.security
+        ..algorithm = PdfEncryptionAlgorithm.aesx256BitRevision6
+        ..ownerPassword = 'auteur';
+      final octets = Uint8List.fromList(verrou.saveSync());
+      verrou.dispose();
+      final sortie = protegerPdf(
+        CopiePdfProtegee(
+          octets: octets,
+          protection: const ProtectionPdf(
+            imprimer: true,
+            ouverture: 'ouvre-moi',
+            proprietaire: 'proprio-42',
+          ),
+          coin: '0123',
+          meta: _meta,
+        ),
+      );
+      final dossier = Platform.environment['ALANYA_PDF_SORTIE'];
+      if (dossier != null) {
+        File('$dossier/mobile-verrou.pdf').writeAsBytesSync(sortie);
+      }
+      expect(() => PdfDocument(inputBytes: sortie), throwsA(anything));
+      final ouvert = PdfDocument(inputBytes: sortie, password: 'ouvre-moi');
+      expect(PdfTextExtractor(ouvert).extractText(), contains('0123'));
       ouvert.dispose();
     });
 

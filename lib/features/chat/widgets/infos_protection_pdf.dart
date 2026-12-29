@@ -30,7 +30,8 @@ class VuesMotDePassePdf {
 ///   propriétaire ne lui est jamais montré : c'est lui qui lève l'interdiction
 ///   d'imprimer.
 ///
-/// Et, des deux côtés, si l'impression est interdite, on le dit.
+/// Et, des deux côtés, on dit si l'impression est interdite ou demande le mot
+/// de passe propriétaire.
 class InfosProtectionPdf extends StatefulWidget {
   const InfosProtectionPdf({
     super.key,
@@ -55,10 +56,14 @@ class _InfosProtectionPdfState extends State<InfosProtectionPdf> {
 
   ProtectionPdf get p => widget.protection;
 
+  /// Impression interdite : aucune copie ne sort, son mot de passe n'ouvre rien
+  /// (les messages d'avant le 29/12/2026 peuvent encore en porter un).
+  bool get _mots => p.avecMotDePasse && !p.sortieInterdite;
+
   @override
   void initState() {
     super.initState();
-    if (!widget.isMe && p.avecMotDePasse) {
+    if (!widget.isMe && _mots) {
       VuesMotDePassePdf.dejaVu(widget.mediaId).then((v) {
         if (mounted) setState(() => _vu = v);
       });
@@ -136,12 +141,21 @@ class _InfosProtectionPdfState extends State<InfosProtectionPdf> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!p.imprimer)
-          _ligne(
-            Icons.print_disabled_outlined,
-            Text(tr(context, 'pdfp_impression_interdite'), style: discret),
+        _ligne(
+          p.sortieInterdite
+              ? Icons.print_disabled_outlined
+              : Icons.print_outlined,
+          Text(
+            tr(
+              context,
+              p.sortieInterdite
+                  ? 'pdfp_impression_interdite'
+                  : 'pdfp_impression_protegee',
+            ),
+            style: discret,
           ),
-        if (p.avecMotDePasse && widget.isMe) ...[
+        ),
+        if (_mots && widget.isMe) ...[
           _ligne(
             Icons.lock_open_outlined,
             Text.rich(
@@ -165,7 +179,7 @@ class _InfosProtectionPdfState extends State<InfosProtectionPdf> {
             ),
           ),
         ],
-        if (p.avecMotDePasse && !widget.isMe)
+        if (_mots && !widget.isMe)
           if (_vu == false)
             Padding(
               padding: const EdgeInsets.only(top: 4),

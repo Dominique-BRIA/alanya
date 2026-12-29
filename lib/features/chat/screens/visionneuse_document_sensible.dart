@@ -241,8 +241,30 @@ class _VisionneuseDocumentSensibleState
         // pendant l'enregistrement) se voit partout. Pas de « Partager » : un
         // document sensible ne se partage pas (24/10/2026).
         actions: [
-          BoutonTelecharger(enCours: _occupe, onPressed: _enregistrer),
+          if (!SortieDocumentSensible.interdite(d))
+            BoutonTelecharger(enCours: _occupe, onPressed: _enregistrer),
         ],
+        // Impression interdite : on dit pourquoi le bouton manque.
+        bottom: !SortieDocumentSensible.interdite(d)
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(44),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Row(children: [
+                    const Icon(Icons.print_disabled_outlined,
+                        size: 16, color: Colors.white70),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(tr(context, 'sens_sans_sortie'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 12)),
+                    ),
+                  ]),
+                ),
+              ),
       ),
       body: Stack(children: [
         Positioned.fill(child: contenu),

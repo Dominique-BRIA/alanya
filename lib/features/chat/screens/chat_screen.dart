@@ -4348,10 +4348,7 @@ class _ChatScreenState extends State<ChatScreen>
       files = [
         for (final f in files)
           pdfSensible(f)
-              ? f.copieAvec(
-                  protectionPdf: choix.protection,
-                  sansProtection: choix.protection == null,
-                )
+              ? f.copieAvec(protectionPdf: choix.protection)
               : f,
       ];
     }
@@ -6691,7 +6688,10 @@ class _ChatScreenState extends State<ChatScreen>
                       _download(m.media.first);
                     }),
               // Un document sensible s'enregistre en copie signée (22/10/2026).
-              if (!m.isDeleted && _estSensible(m))
+              // Impression interdite : il ne sort pas (29/12/2026).
+              if (!m.isDeleted &&
+                  _estSensible(m) &&
+                  !SortieDocumentSensible.interdite(m.mediaChiffre!))
                 ListTile(
                     leading: Icon(Icons.download_outlined, color: _iconNeutral),
                     title: Text(tr(context, 'save')),
@@ -7100,7 +7100,11 @@ class _ChatScreenState extends State<ChatScreen>
             // appelé de nulle part : le destinataire pouvait ouvrir un fichier,
             // jamais le garder. C'est le « téléchargement côté destinataire »
             // demandé pour les fichiers.
-            if (!m.isDeleted && (m.media.isNotEmpty || _estSensible(m)))
+            // Impression interdite : un document sensible ne sort pas (29/12/2026).
+            if (!m.isDeleted &&
+                (_estSensible(m)
+                    ? !SortieDocumentSensible.interdite(m.mediaChiffre!)
+                    : m.media.isNotEmpty))
               PopupMenuItem(
                   value: 'download',
                   child: Row(children: [

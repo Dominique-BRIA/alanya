@@ -30,6 +30,10 @@ import '../services/e2ee/e2ee_media.dart' show ProtectionPdf;
 ///   puis les métadonnées et le chiffrement.
 /// * SANS mot de passe mais sans impression : la copie arrive déjà signée aux
 ///   quatre bords (`SignatureDocument.kt`), on n'y ajoute que la restriction.
+///   Plus rien ne sort ainsi depuis le 29/12/2026 (`sortieInterdite`).
+///
+/// 🔴 L'IMPRESSION N'EST JAMAIS LIBRE (29/12/2026, user) : même autorisée, elle
+/// demande d'ouvrir la copie avec le mot de passe PROPRIÉTAIRE.
 ///
 /// 🔴 LES MÉTADONNÉES RESTENT RECONNAISSABLES. `DetecteurCopieSignee` cherche
 /// le NOM de champ « Empreinte#20numerique » dans les octets : un nom de PDF
@@ -86,10 +90,6 @@ Uint8List protegerPdf(CopiePdfProtegee p) {
     s.permissions.addAll([
       // Les lecteurs d'écran gardent l'accès au texte.
       PdfPermissionsFlags.accessibilityCopyContent,
-      if (p.protection.imprimer) ...[
-        PdfPermissionsFlags.print,
-        PdfPermissionsFlags.fullQualityPrint,
-      ],
     ]);
     return Uint8List.fromList(doc.saveSync());
   } finally {

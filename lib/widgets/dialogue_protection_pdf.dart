@@ -3,13 +3,15 @@ import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../services/e2ee/e2ee_media.dart' show ProtectionPdf;
 
-/// Ce qu'a choisi l'expéditeur : [protection] nulle = aucune (impression
-/// permise, pas de mot de passe — la copie sort comme avant).
-typedef ChoixProtectionPdf = ({ProtectionPdf? protection});
+/// Ce qu'a choisi l'expéditeur.
+typedef ChoixProtectionPdf = ({ProtectionPdf protection});
 
 /// LES PERMISSIONS D'UN PDF SENSIBLE, réglées UNE FOIS à l'envoi (24/10/2026,
-/// demande du user) : autoriser l'impression ou non, mettre un mot de passe
-/// ou non — et alors en saisir deux, ouverture et propriétaire.
+/// demande du user) : autoriser l'impression ou non.
+///
+/// 🔴 29/12/2026 (user) : autorisée, l'impression demande TOUJOURS le mot de
+/// passe propriétaire — les deux mots de passe sont donc obligatoires.
+/// Interdite, le document ne se télécharge pas : aucun mot de passe à saisir.
 ///
 /// Rend `null` si l'expéditeur renonce : l'envoi n'a pas lieu.
 ///
@@ -44,7 +46,6 @@ class _DialogueProtectionPdfState extends State<DialogueProtectionPdf> {
   final _ouverture = TextEditingController();
   final _proprietaire = TextEditingController();
   bool _imprimer = true;
-  bool _motDePasse = false;
   bool _cacheOuverture = true;
   bool _cacheProprietaire = true;
   /// Les CLÉS des erreurs, traduites au `build` : `tr()` écoute la langue,
@@ -60,22 +61,18 @@ class _DialogueProtectionPdfState extends State<DialogueProtectionPdf> {
   }
 
   void _valider() {
-    if (!_motDePasse) {
+    if (!_imprimer) {
       Navigator.of(context).pop<ChoixProtectionPdf>((
-        protection: _imprimer
-            ? null
-            : ProtectionPdf(
-                imprimer: false,
-                proprietaire: ProtectionPdf.proprietaireAuHasard(),
-              ),
+        protection: ProtectionPdf(
+          imprimer: false,
+          proprietaire: ProtectionPdf.proprietaireAuHasard(),
+        ),
       ));
       return;
     }
     // Sans trim : un espace fait partie du mot de passe. Seule règle : la
-    // longueur, quels que soient les caractères. Les deux mots de passe
-    // PEUVENT être identiques (choix du user, 24/10/2026) — le lecteur PDF
-    // donne alors les droits du propriétaire, impression comprise, à qui
-    // ouvre avec ce mot.
+    // longueur. Les deux mots PEUVENT être identiques (choix du user, confirmé
+    // le 29/12/2026) : ouvrir la copie suffit alors pour l'imprimer.
     final o = _ouverture.text;
     final p = _proprietaire.text;
     final eo = o.length < longueurMinMotDePassePdf ? 'pdfp_trop_court' : null;
@@ -89,7 +86,7 @@ class _DialogueProtectionPdfState extends State<DialogueProtectionPdf> {
     }
     Navigator.of(context).pop<ChoixProtectionPdf>((
       protection: ProtectionPdf(
-        imprimer: _imprimer,
+        imprimer: true,
         ouverture: o,
         proprietaire: p,
       ),
@@ -154,21 +151,15 @@ class _DialogueProtectionPdfState extends State<DialogueProtectionPdf> {
               value: _imprimer,
               onChanged: (v) => setState(() => _imprimer = v),
               title: Text(tr(context, 'pdfp_imprimer')),
-              secondary: const Icon(Icons.print_outlined),
-            ),
-            SwitchListTile(
-              key: const Key('pdfp_mot_de_passe'),
-              contentPadding: EdgeInsets.zero,
-              value: _motDePasse,
-              onChanged: (v) => setState(() => _motDePasse = v),
-              title: Text(tr(context, 'pdfp_mot_de_passe')),
               subtitle: Text(
-                tr(context, 'pdfp_mot_de_passe_aide'),
+                tr(context, _imprimer ? 'pdfp_imprimer_oui' : 'pdfp_imprimer_non'),
                 style: const TextStyle(fontSize: 12),
               ),
-              secondary: const Icon(Icons.password),
+              secondary: Icon(_imprimer
+                  ? Icons.print_outlined
+                  : Icons.print_disabled_outlined),
             ),
-            if (_motDePasse) ...[
+            if (_imprimer) ...[
               _champ(
                 cle: const Key('pdfp_ouverture'),
                 ctrl: _ouverture,

@@ -140,7 +140,6 @@ class MediaPickResult {
     NiveauQualite? niveau,
     bool? sensible,
     ProtectionPdf? protectionPdf,
-    bool sansProtection = false,
     int? tailleSurDisque,
     String? cheminContenu,
   }) =>
@@ -164,9 +163,7 @@ class MediaPickResult {
             definitionAutreNiveau ?? this.definitionAutreNiveau,
         niveau: niveau ?? this.niveau,
         sensible: sensible ?? this.sensible,
-        protectionPdf: sansProtection
-            ? null
-            : protectionPdf ?? this.protectionPdf,
+        protectionPdf: protectionPdf ?? this.protectionPdf,
       );
 
   bool get estImage => mimeType.startsWith('image/');

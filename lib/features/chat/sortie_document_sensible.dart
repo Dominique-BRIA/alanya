@@ -20,6 +20,9 @@ import 'screens/media_gallery_viewer.dart' show nomPourEnregistrer;
 /// quatre bords, métadonnées, empreinte numérique) et le geste est noté par
 /// le serveur avec l'empreinte (`document_consultation`).
 ///
+/// 🔴 IMPRESSION INTERDITE ⇒ RIEN NE SORT (29/12/2026, user), comme sur le web :
+/// les boutons disparaissent, et [copie] refuse de toute façon.
+///
 /// Le contexte est lu à la construction ([SortieDocumentSensible.de]), avant
 /// toute attente : la suite ne touche plus au `BuildContext`.
 class SortieDocumentSensible {
@@ -30,6 +33,11 @@ class SortieDocumentSensible {
         context.read<AuthedApi>(),
         context.read<AuthController>().user?.publicNumber ?? '',
       );
+
+  /// L'expéditeur a-t-il interdit l'impression ? Une protection absente (photo,
+  /// vidéo, PDF d'avant) n'est pas une interdiction.
+  static bool interdite(DescripteurMedia d) =>
+      d.protection?.sortieInterdite ?? false;
 
   final AuthedApi _api;
   final String _numero;
@@ -47,6 +55,7 @@ class SortieDocumentSensible {
     String? convId,
     String? expediteurId,
   }) async {
+    if (interdite(d)) throw StateError('Sortie interdite par l\'expéditeur');
     final signature = SignatureSortie.nouvelle(
       geste: geste,
       alanyaId: _numero,

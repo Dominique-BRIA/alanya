@@ -147,17 +147,23 @@ class DescripteurMedia {
 
 /// LA PROTECTION D'UN PDF SENSIBLE (24/10/2026, demande du user).
 ///
-/// L'expéditeur la règle une fois, à l'envoi : autoriser l'impression ou non,
-/// mettre un mot de passe ou non — et s'il en met un, il en saisit DEUX :
+/// 🔴 LA RÈGLE DU 29/12/2026 (user), la même sur le web. L'expéditeur la règle
+/// une fois, à l'envoi :
+///
+/// * impression INTERDITE : aucune copie ne se télécharge ([sortieInterdite]) ;
+/// * impression AUTORISÉE : la copie se télécharge, et l'imprimer demande
+///   TOUJOURS le mot de passe propriétaire. Il en saisit donc DEUX :
 ///
 /// * [ouverture] : celui qu'il faut pour ouvrir la copie téléchargée. Montré
 ///   en clair à l'expéditeur, en VUE UNIQUE au destinataire ;
 /// * [proprietaire] : celui qui lève les restrictions (l'impression). Montré à
 ///   l'expéditeur seulement.
 ///
-/// Sans mot de passe mais sans impression, [proprietaire] est tiré au hasard
-/// par l'appareil qui envoie : une restriction de PDF n'existe qu'avec un mot
-/// de passe propriétaire. Personne ne le voit.
+/// ⚠️ Un lecteur PDF ne demande rien au moment d'imprimer : il imprime si le
+/// fichier a été OUVERT avec le mot de passe propriétaire, et refuse sinon.
+/// Sans mot de passe d'ouverture, il n'y aurait nulle part où le saisir.
+///
+/// Impression interdite : [proprietaire] est tiré au hasard, personne ne le voit.
 ///
 /// 🔴 ELLE VOYAGE DANS L'ENVELOPPE CHIFFRÉE, jamais en clair : le serveur ne
 /// voit pas les mots de passe. Elle s'applique à la COPIE qui sort
@@ -170,7 +176,7 @@ class ProtectionPdf {
     this.ouverture,
   });
 
-  /// La copie peut-elle s'imprimer sans le mot de passe propriétaire ?
+  /// L'expéditeur autorise-t-il l'impression (avec le mot de passe propriétaire) ?
   final bool imprimer;
 
   /// Le mot de passe d'ouverture, `null` sans mot de passe.
@@ -180,6 +186,9 @@ class ProtectionPdf {
   final String proprietaire;
 
   bool get avecMotDePasse => ouverture != null;
+
+  /// Impression interdite : le document se lit dans Alanya et n'en sort pas.
+  bool get sortieInterdite => !imprimer;
 
   /// Un mot de passe propriétaire que personne ne saisit : 24 caractères tirés
   /// par le générateur sûr du système.
