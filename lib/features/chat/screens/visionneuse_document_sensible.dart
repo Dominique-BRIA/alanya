@@ -30,7 +30,7 @@ import '../sortie_document_sensible.dart';
 ///   18/10/2026 14:32 » court aux QUATRE BORDS (22/10 : elle couvrait toute la
 ///   page en mosaïque et gênait la lecture) — qui photographie l'écran
 ///   photographie aussi sa signature ;
-/// * sur une PHOTO, l'empreinte de cette lecture barre l'image en DIAGONALE
+/// * sur un PDF, l'empreinte de cette lecture barre l'écran en DIAGONALE
 ///   (29/12/2026, user) : les bords se rognent, pas elle. Dans l'aperçu
 ///   seulement — la copie enregistrée garde ses quatre bords ;
 /// * l'écran est protégé (`EcranProtege`) : ni capture, ni enregistrement ;
@@ -65,7 +65,7 @@ class _VisionneuseDocumentSensibleState
     extends State<VisionneuseDocumentSensible> {
   String _signature = '';
 
-  /// L'empreinte de CETTE lecture, écrite sur la photo et notée au serveur.
+  /// L'empreinte de CETTE lecture, écrite sur le PDF affiché et notée au serveur.
   final String _code = SignatureSortie.nouveauCode();
   bool _occupe = false;
   VideoPlayerController? _video;
@@ -119,7 +119,7 @@ class _VisionneuseDocumentSensibleState
         'mediaId': d.id,
         if (widget.convId != null) 'convId': widget.convId,
         'appareil': appareil,
-        if (_image) 'codeTrace': _code,
+        if (_pdf) 'codeTrace': _code,
       });
     } catch (_) {
       // La trace ne doit jamais empêcher la lecture.
@@ -199,15 +199,7 @@ class _VisionneuseDocumentSensibleState
     } else if (_image) {
       contenu = InteractiveViewer(
         maxScale: 5,
-        // Peinte sur l'IMAGE, pas sur l'écran : une photo de l'écran rognée à
-        // l'image garde les 32 caractères, et l'agrandissement les suit.
-        child: Center(
-          child: CustomPaint(
-            foregroundPainter:
-                Diagonale(SignatureSortie.codeEnBlocs(_code)),
-            child: Image.file(widget.fichier),
-          ),
-        ),
+        child: Center(child: Image.file(widget.fichier)),
       );
     } else if (_estVideo) {
       contenu = _lecteurVideo();
@@ -268,6 +260,19 @@ class _VisionneuseDocumentSensibleState
       ),
       body: Stack(children: [
         Positioned.fill(child: contenu),
+        // Sur l'ÉCRAN, pas sur la page : les pages défilent et s'agrandissent
+        // dessous, les 32 caractères restent entiers.
+        if (_pdf)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: CustomPaint(
+                  painter: Diagonale(SignatureSortie.codeEnBlocs(_code)),
+                ),
+              ),
+            ),
+          ),
         // La signature court aux quatre bords, sans jamais capter un toucher.
         if (_signature.isNotEmpty)
           Positioned.fill(
@@ -280,9 +285,8 @@ class _VisionneuseDocumentSensibleState
   }
 }
 
-/// L'empreinte sur la diagonale d'une photo, de bas en haut : blanche cernée de
-/// noir comme les bords d'une copie (lisible sur tout fond), et transparente.
-/// Le même dessin que le web (`PhotoMarquee`).
+/// L'empreinte en diagonale sur un PDF, de bas en haut : assez pâle pour lire le
+/// texte dessous, assez nette pour relire le code. Le même dessin que le web.
 class Diagonale extends CustomPainter {
   Diagonale(this.texte);
 
@@ -311,10 +315,10 @@ class Diagonale extends CustomPainter {
             foreground: contour
                 ? (Paint()
                   ..style = PaintingStyle.stroke
-                  ..strokeWidth = taille * 0.14
+                  ..strokeWidth = taille * 0.08
                   ..strokeJoin = StrokeJoin.round
-                  ..color = const Color(0x8C000000))
-                : (Paint()..color = const Color(0x9EFFFFFF)),
+                  ..color = const Color(0x66FFFFFF))
+                : (Paint()..color = const Color(0x57E53935)),
           ),
         ),
         maxLines: 1,
@@ -323,7 +327,6 @@ class Diagonale extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // L'image n'est pas encore décodée : son cadre est vide.
     if (size.isEmpty) return;
     final t = taillePour(size, _peintre(100).width / 100);
     canvas.save();
