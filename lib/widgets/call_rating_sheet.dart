@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/authed_api.dart';
+import '../core/erreur_lisible.dart';
 import '../theme/alanya_theme.dart';
 import '../l10n/app_localizations.dart';
 
@@ -60,7 +61,7 @@ class _CallRatingSheetState extends State<CallRatingSheet> {
         setState(() => _submitting = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(tr(context, 'rating_send_error', {'erreur': '$e'})),
+            content: Text(tr(context, 'rating_send_error', {'erreur': messageDErreur(context, e)})),
             backgroundColor: Colors.red,
           ),
         );

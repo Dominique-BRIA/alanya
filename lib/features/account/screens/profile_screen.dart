@@ -23,6 +23,7 @@ import 'package:provider/provider.dart';
 
 import '../../../core/alanya_id_formatter.dart';
 import '../../../core/contact_cache.dart';
+import '../../../core/erreur_lisible.dart';
 import '../../../core/api_client.dart';
 import '../../../core/lien_alanya.dart';
 import '../../../core/nom_personne.dart';
@@ -264,6 +265,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!mounted) return;
     final bytes = await RecadragePhotoScreen.ouvrir(context, original);
     if (bytes == null || !mounted) return;
+    await _envoyerAvatar(bytes);
+  }
+
+  /// Envoie la photo déjà recadrée.
+  ///
+  /// 🐛 Sans réseau, le bandeau montrait l'erreur brute, en anglais, avec
+  /// l'adresse du serveur, et il fallait tout refaire : choisir la photo, la
+  /// recadrer (29/12/2026). « Réessayer » renvoie la même.
+  Future<void> _envoyerAvatar(Uint8List bytes) async {
+    if (_uploadingAvatar || !mounted) return;
 
     setState(() => _uploadingAvatar = true);
     final mediaRepo = context.read<MediaRepository>();
@@ -279,11 +290,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
         statusMsg: res.statusMsg,
         avatarUrl: res.avatarUrl,
       );
-      _snack(tr(context, 'profile_photo_updated'));
-    } on ApiException catch (e) {
-      _snack("Erreur ${e.statusCode} : ${e.message}");
+      if (mounted) _snack(tr(context, 'profile_photo_updated'));
     } catch (e) {
-      _snack(tr(context, 'avatar_upload_failed', {'erreur': '$e'}));
+      debugPrint('[profil] envoi de la photo : $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tr(context, 'avatar_upload_failed', {'erreur': messageDErreur(context, e)})),
+        action: SnackBarAction(
+          label: tr(context, 'retry'),
+          onPressed: () => _envoyerAvatar(bytes),
+        ),
+      ));
     } finally {
       if (mounted) setState(() => _uploadingAvatar = false);
     }
@@ -649,17 +666,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 // drapeaux, et les émojis ne servent pas de pictogrammes.
                 return Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Row(children: [
-                    DrapeauPays(pays.iso2, largeur: 20),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        pays.libelle,
-                        style: TextStyle(fontSize: 15, color: _muted),
-                        overflow: TextOverflow.ellipsis,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      DrapeauPays(pays.iso2, largeur: 20),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          pays.libelle,
+                          style: TextStyle(fontSize: 15, color: _muted),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ]),
+                    ],
+                  ),
                 );
               },
             ),
