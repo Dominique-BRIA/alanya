@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 
 import '../l10n/app_localizations.dart';
+import 'noms_donnes.dart';
 
 /// MESSAGES SYSTÈME — ceux que le serveur dépose dans une conversation et qui
 /// s'affichent centrés, sans appartenir à personne.
@@ -72,12 +73,25 @@ bool estAvisSysteme(String? contenu) => _lireCharge(contenu) != null;
 String composerMessageSysteme(
   BuildContext context,
   String? contenu,
-  String? monId,
-) {
+  String? monId, {
+  String? auteurId,
+}) {
   final charge = _lireCharge(contenu);
   // Pas une charge : une phrase en clair d'une version antérieure. Mieux vaut
   // une phrase figée dans une seule langue qu'une bulle vide.
   if (charge == null) return contenu ?? "";
+
+  // LE NOM QUE J'AI DONNÉ L'EMPORTE (29/12/2026) : l'avis porte le nom du
+  // profil, et disait « Mbinkeu Carlos » dans une discussion titrée « NANA
+  // Carlos ». [auteurId] (l'expéditeur du message) sert aux avis d'avant, sans
+  // identifiants.
+  String nom(dynamic id, dynamic nomDuProfil) =>
+      NomsDonnes.nomPour(id is String ? id : null, _texte(nomDuProfil));
+  final acteur = nom(charge["actorId"] ?? auteurId, charge["actor"]);
+  // Parti ou entré de lui-même : l'expéditeur du message est la personne nommée.
+  final deLuiMeme = _texte(charge["actor"]).isEmpty;
+  final cible =
+      nom(charge["targetId"] ?? (deLuiMeme ? auteurId : null), charge["target"]);
 
   switch (charge["code"] as String) {
     case "blocked_notice":
@@ -86,67 +100,51 @@ String composerMessageSysteme(
           monId != null && _texte(charge["blockerId"]) == monId;
       final modele = tr(context,
           jeSuisLeBloqueur ? 'system_you_blocked' : 'system_you_were_blocked');
-      final nom = jeSuisLeBloqueur
-          ? _texte(charge["blockedName"])
-          : _texte(charge["blockerName"]);
-      return modele.replaceFirst("{name}", nom);
+      return modele.replaceFirst(
+          "{name}",
+          jeSuisLeBloqueur
+              ? nom(charge["blockedId"], charge["blockedName"])
+              : nom(charge["blockerId"], charge["blockerName"]));
 
     case "member_added":
       return tr(context, 'system_member_added')
-          .replaceFirst("{target}", _texte(charge["target"]))
-          .replaceFirst("{actor}", _texte(charge["actor"]));
+          .replaceFirst("{target}", cible)
+          .replaceFirst("{actor}", acteur);
 
     case "member_removed":
       return tr(context, 'system_member_removed')
-          .replaceFirst("{target}", _texte(charge["target"]))
-          .replaceFirst("{actor}", _texte(charge["actor"]));
+          .replaceFirst("{target}", cible)
+          .replaceFirst("{actor}", acteur);
 
     case "member_left":
       // Un départ volontaire ne nomme personne d'autre : pas d'auteur.
       return tr(context, 'system_member_left')
-          .replaceFirst("{target}", _texte(charge["target"]));
+          .replaceFirst("{target}", cible);
 
     // Entré par le lien du groupe (18/11/2026) ; avec `actor` quand un admin
     // a accepté sa demande (groupe privé).
     case "member_joined_link":
-      final acteur = _texte(charge["actor"]);
-      return (acteur.isEmpty
+      return (deLuiMeme
               ? tr(context, 'system_member_joined_link')
               : tr(context, 'system_member_joined_link_approved')
                   .replaceFirst("{actor}", acteur))
-          .replaceFirst("{target}", _texte(charge["target"]));
+          .replaceFirst("{target}", cible);
 
     // Groupes chiffrés (lot 7, chapitre 36).
     case "e2ee_active":
       return tr(context, 'system_e2ee_active')
-          .replaceFirst("{actor}", _texte(charge["actor"]));
+          .replaceFirst("{actor}", acteur);
 
     case "e2ee_cle_changee":
       return tr(context, 'system_e2ee_cle_changee')
-          .replaceFirst("{actor}", _texte(charge["actor"]));
+          .replaceFirst("{actor}", acteur);
 
     // « X a fait une capture d'écran » (29/10/2026).
     case "capture_ecran":
       return tr(context, 'system_capture_ecran')
-          .replaceFirst("{actor}", _texte(charge["actor"]));
+          .replaceFirst("{actor}", acteur);
 
     default:
       return "";
   }
 }
-
-/// Aperçu d'un message système pour la LISTE DES DISCUSSIONS.
-///
-/// 🔴 La liste lit `conversation.lastMessage`, où le serveur recopie la même
-/// charge JSON. Sans passer par ici, l'aperçu d'un groupe affiche
-/// `{"code":"member_added",…}` — le même défaut qu'en haut, au même endroit que
-/// l'utilisateur regarde le plus souvent.
-///
-/// Un code inconnu rend une chaîne vide, comme dans le fil : la conversation
-/// montre alors un aperçu vide plutôt qu'une accolade.
-String apercuMessageSysteme(
-  BuildContext context,
-  String? contenu,
-  String? monId,
-) =>
-    composerMessageSysteme(context, contenu, monId);

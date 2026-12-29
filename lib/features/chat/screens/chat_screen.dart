@@ -7336,7 +7336,7 @@ class _ChatScreenState extends State<ChatScreen>
        * client de composer, ce que le web faisait déjà et le mobile non.
        */
       final texteSysteme =
-          composerMessageSysteme(context, m.content, _myId);
+          composerMessageSysteme(context, m.content, _myId, auteurId: m.senderId);
       // Code inconnu (client plus ancien que le serveur) : la pastille dispa-
       // raît plutôt que d'afficher une accolade. Voir `core/messages_systeme.dart`.
       if (texteSysteme.isEmpty) return const SizedBox.shrink();

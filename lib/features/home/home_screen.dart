@@ -2220,6 +2220,7 @@ class _ConversationsTabState extends State<_ConversationsTab>
           context,
           last.content,
           context.read<AuthController>().user?.id,
+          auteurId: last.senderId,
         );
       }
 
