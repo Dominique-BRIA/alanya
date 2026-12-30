@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -5,6 +6,7 @@ import '../../../core/alanya_id_formatter.dart';
 import '../../../core/version_app.dart';
 import '../../../core/biometric_service.dart';
 import '../../../core/geo_service.dart';
+import '../../../core/maintenance.dart';
 import '../../geo/screens/geo_disclosure_screen.dart';
 import '../../../core/pages_legales.dart';
 import '../../../l10n/app_localizations.dart';
@@ -48,6 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _loadBiometric();
     _chargerSuivi();
+    unawaited(Maintenance.verifier());
   }
 
   /*
@@ -269,15 +272,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           // Retrouver qui a fait sortir une copie d'un document sensible, à
           // partir de l'empreinte écrite sur ses bords (24/10/2026).
-          _settingsTile(
-            icon: Icons.fingerprint,
-            iconColor: _positive,
-            title: tr(context, 'emp_titre'),
-            subtitle: tr(context, 'emp_sous_titre'),
-            trailing: _chevron(),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const EmpreinteScreen()),
-            ),
+          // Montré seulement si l'administration l'a rouvert (30/12/2026).
+          ValueListenableBuilder<bool>(
+            valueListenable: Maintenance.verificationEmpreinte,
+            builder: (context, ouverte, _) => ouverte
+                ? _settingsTile(
+                    icon: Icons.fingerprint,
+                    iconColor: _positive,
+                    title: tr(context, 'emp_titre'),
+                    subtitle: tr(context, 'emp_sous_titre'),
+                    trailing: _chevron(),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => const EmpreinteScreen()),
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
           _settingsTile(
             icon: Icons.lock_outline,

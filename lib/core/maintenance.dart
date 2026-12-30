@@ -20,6 +20,13 @@ class Maintenance {
   /// Vrai tant que le serveur est en maintenance.
   static final ValueNotifier<bool> active = ValueNotifier<bool>(false);
 
+  /// La vérification d'une empreinte est-elle ouverte aux utilisateurs ?
+  ///
+  /// Fermée par défaut depuis le 30/12/2026 (réunion) : elle se fait à la
+  /// console, à deux personnes. Sans réponse du serveur, on ne la montre pas.
+  static final ValueNotifier<bool> verificationEmpreinte =
+      ValueNotifier<bool>(false);
+
   static Timer? _sondage;
 
   /// Appelé par le client HTTP à la réception d'un 503 `MAINTENANCE`.
@@ -39,7 +46,10 @@ class Maintenance {
       final d = jsonDecode(r.body) as Map<String, dynamic>;
       // La limite des médias voyage dans la même réponse (25/11/2026) : la
       // lire ici évite un aller-retour de plus. Voir `plafond_media.dart`.
-      if (r.statusCode == 200) noterPlafondServeur(d['mediaMaxMo']);
+      if (r.statusCode == 200) {
+        noterPlafondServeur(d['mediaMaxMo']);
+        verificationEmpreinte.value = d['verificationEmpreinte'] == true;
+      }
       if (r.statusCode == 200 && d['maintenance'] == false) {
         _sondage?.cancel();
         _sondage = null;
