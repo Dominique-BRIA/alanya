@@ -304,14 +304,14 @@ class _ContactInfoScreenState extends State<ContactInfoScreen> {
   }
 
   /// Le bouton « Ajouter / Retirer » se montre-t-il ? Pas pour moi-même, pas
-  /// pour le compte officiel (il ne s'ajoute pas), pas sans numéro.
+  /// pour un compte à sens unique (il ne s'ajoute pas), pas sans numéro.
   ///
   /// 🔁 14/11/2026 (demande du user) : il ne DISPARAÎT plus une fois la
   /// personne ajoutée, il devient « Retirer ». Sa forme suit [_fiche].
   bool get _boutonContact {
     if (!_ficheConnue) return false;
     if (_fiche == null && widget.publicNumber.isEmpty) return false;
-    if (widget.badge?.type == 'officiel') return false;
+    if (const ['officiel', 'organisation'].contains(widget.badge?.type)) return false;
     final moi = context.read<AuthController>().user?.id;
     return moi == null || moi != widget.userId;
   }

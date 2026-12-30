@@ -9163,7 +9163,11 @@ class _ChatScreenState extends State<ChatScreen>
         color: _composerBg,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Text(
-          tr(context, 'officiel_pas_de_reponse'),
+          tr(
+              context,
+              _badge?.type == 'organisation'
+                  ? 'organisation_pas_de_reponse'
+                  : 'officiel_pas_de_reponse'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13, color: _muted),
         ),

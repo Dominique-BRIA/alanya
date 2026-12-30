@@ -43,5 +43,7 @@ class BadgeCompte {
   String? get imageEmbarquee => const {
         'officiel': 'assets/images/badges/officiel.png',
         'verifie': 'assets/images/badges/verifie.png',
+        // Le suivi de dossier d'une organisation (30/12/2026).
+        'organisation': 'assets/images/badges/verifie.png',
       }[type];
 }
