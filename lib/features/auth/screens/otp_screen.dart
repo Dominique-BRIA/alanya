@@ -45,9 +45,11 @@ class _OtpScreenState extends State<OtpScreen> {
           ),
         ),
       );
-    } on ApiException catch (e) {
-      showAppSnackBar(e.message);
     } catch (e) {
+      // `messageDErreur` traite déjà `ApiException` — et traduit ses refus à
+      // code connu (30/12/2026) au lieu de montrer le message français du
+      // serveur. Deux branches identiques n'avaient plus de raison d'être.
+      if (!mounted) return;
       showAppSnackBar(messageDErreur(context, e));
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -59,7 +61,8 @@ class _OtpScreenState extends State<OtpScreen> {
       await context.read<AuthRepository>().register(widget.email);
       showAppSnackBar(tr(context, 'new_code_sent'));
     } on ApiException catch (e) {
-      showAppSnackBar(e.message);
+      if (!mounted) return;
+      showAppSnackBar(messageDErreur(context, e));
     }
   }
 

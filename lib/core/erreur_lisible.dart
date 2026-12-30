@@ -57,8 +57,23 @@ bool estUnePanneReseau(Object e) =>
 /// - panne réseau avérée — le message habituel, cette fois mérité.
 /// - tout le reste — une panne DANS L'APPLICATION. On nomme le type de
 ///   l'erreur, parce que sans lui personne ne saura par où commencer.
+/// Les refus du serveur dont le MESSAGE ne doit pas être montré tel quel.
+///
+/// ⚠️ LE SERVEUR PARLE FRANÇAIS. Son message est écrit pour le journal et pour
+/// nous, pas pour un utilisateur russe ou chinois. Quand un refus a un code,
+/// c'est LUI qu'on reconnaît, et l'on rend notre propre phrase, traduite —
+/// même règle que sur le web (`codeErreurApi`).
+const Map<String, String> _clesParCodeDErreur = {
+  // Création de compte réservée à l'administration (30/12/2026).
+  'INSCRIPTION_FERMEE': 'inscription_fermee',
+};
+
 String messageDErreur(BuildContext context, Object e) {
-  if (e is ApiException) return e.message;
+  if (e is ApiException) {
+    final cle = _clesParCodeDErreur[e.code];
+    if (cle != null) return tr(context, cle);
+    return e.message;
+  }
   if (estUnePanneReseau(e)) return tr(context, 'server_unreachable');
   /*
    * ⚠️ ON MONTRE LE TYPE, PAS SEULEMENT LE TEXTE. `PlatformException` et

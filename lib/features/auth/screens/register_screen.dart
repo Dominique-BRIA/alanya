@@ -41,9 +41,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => OtpScreen(email: email)),
       );
-    } on ApiException catch (e) {
-      showAppSnackBar(e.message);
     } catch (e) {
+      // `messageDErreur` traite déjà `ApiException` — et traduit ses refus à
+      // code connu (30/12/2026) au lieu de montrer le message français du
+      // serveur. Deux branches identiques n'avaient plus de raison d'être.
+      if (!mounted) return;
       showAppSnackBar(messageDErreur(context, e));
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -98,9 +100,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
         ),
       );
-    } on ApiException catch (e) {
-      showAppSnackBar(e.message);
     } catch (e) {
+      // `messageDErreur` traite déjà `ApiException` — et traduit ses refus à
+      // code connu (30/12/2026) au lieu de montrer le message français du
+      // serveur. Deux branches identiques n'avaient plus de raison d'être.
+      if (!mounted) return;
       showAppSnackBar(messageDErreur(context, e));
     } finally {
       if (mounted) setState(() => _loading = false);
