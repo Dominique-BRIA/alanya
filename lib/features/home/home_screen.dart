@@ -23,6 +23,7 @@ import '../../core/conversation_cache.dart';
 import '../../core/message_cache.dart';
 import '../../core/messages_systeme.dart';
 import '../../core/geo_service.dart';
+import '../geo/bandeau_suivi_direct.dart';
 import '../geo/screens/geo_disclosure_screen.dart';
 import '../../core/push_service.dart';
 import '../../core/notification_settings.dart';
@@ -257,6 +258,8 @@ class _HomeScreenState extends State<HomeScreen> {
       // Le code d'une connexion web en deux étapes, où qu'on soit dans l'app.
       CodesConnexionWeb.instance.demarrer(
           context.read<RealtimeClient>(), context.read<AuthedApi>());
+      // « On vous suit en direct » arrive par la même connexion (30/12/2026).
+      GeoService.instance.ecouter(context.read<RealtimeClient>());
       final user = context.read<AuthController>().user;
       if (user != null) {
         // 🔴 LE NOM D'ABORD, comme partout ailleurs.
@@ -362,7 +365,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final consentement = await GeoService.instance.consentement(user.id);
     if (!mounted) return;
 
-    if (consentement == ConsentementGeo.jamaisDemande) {
+    // Accord donné avant que le suivi en direct existe : il ne vaut pas pour
+    // lui, on montre le nouvel écran une fois (30/12/2026).
+    final aRedemander = consentement == ConsentementGeo.accepte &&
+        await GeoService.instance.accordDirectManquant(user.id);
+    if (!mounted) return;
+
+    if (consentement == ConsentementGeo.jamaisDemande || aRedemander) {
       // Une seule fois. Un refus n'est jamais redemandé au lancement suivant :
       // la règle l'interdit, et harceler quelqu'un qui a dit non ne le fera pas
       // changer d'avis.
@@ -621,7 +630,12 @@ class _HomeScreenState extends State<HomeScreen> {
         // détecteur ne réclame pas le geste tant qu'il n'est pas horizontal,
         // et le défilement vertical des listes n'est jamais gêné.
         onHorizontalDragEnd: (d) => _balayerOnglet(d, tabs.length),
-        child: IndexedStack(index: _tab, children: tabs),
+        child: Column(
+          children: [
+            const BandeauSuiviDirect(),
+            Expanded(child: IndexedStack(index: _tab, children: tabs)),
+          ],
+        ),
       ),
       /*
        * DEUX BOUTONS EMPILÉS, l'IA au-dessus de l'écriture.

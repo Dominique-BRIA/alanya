@@ -19,7 +19,8 @@ import '../../../l10n/app_localizations.dart';
 /// besoin de l'entreprise passe par la visibilité du refus, pas par la
 /// contrainte.
 ///
-/// Affiché UNE SEULE FOIS, et seulement aux comptes que le serveur déclare
+/// Affiché UNE SEULE FOIS (une seconde à qui avait accepté avant le suivi en
+/// direct, 30/12/2026), et seulement aux comptes que le serveur déclare
 /// concernés (`suiviPosition`). Un particulier ne le verra jamais.
 class GeoDisclosureScreen extends StatefulWidget {
   const GeoDisclosureScreen({super.key, required this.userId});
@@ -98,6 +99,12 @@ class _GeoDisclosureScreenState extends State<GeoDisclosureScreen> {
                 Icons.business_center_outlined,
                 tr(context, 'geo_company_title'),
                 tr(context, 'geo_company_detail'),
+              ),
+              _point(
+                context,
+                Icons.share_location_outlined,
+                tr(context, 'geo_direct_title'),
+                tr(context, 'geo_direct_detail'),
               ),
               _point(
                 context,

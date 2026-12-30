@@ -67,6 +67,10 @@ class _TacheGeo extends TaskHandler {
   /// texte figé de la veille.
   bool? _localisationCoupeeAuCyclePrecedent;
 
+  /// Suivi en direct au cycle précédent : même usage, pour le libellé et la
+  /// cadence (30/12/2026).
+  bool? _directAuCyclePrecedent;
+
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     // Les greffons ne sont pas enregistrés d'office dans un isolat secondaire :
@@ -112,26 +116,45 @@ class _TacheGeo extends TaskHandler {
 
     // Le libellé du service n'est réécrit que sur changement d'état : le
     // rafraîchir à chaque cycle serait un appel de plateforme pour rien.
-    if (_localisationCoupeeAuCyclePrecedent != coupee) {
-      _localisationCoupeeAuCyclePrecedent = coupee;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.reload();
-        final minutes = prefs.getInt(GeoService.cleIntervalle) ?? 5;
-        await FlutterForegroundTask.updateService(
-          notificationTitle: coupee
-              ? GeoService.titreServicePause
-              : GeoService.titreServiceActif,
-          notificationText: coupee
-              ? GeoService.texteServicePause
-              : GeoService.texteServiceActif(heartbeatMin: minutes),
-        );
-      } catch (e) {
-        debugPrint('[GeoBackground] libellé du service inchangé : $e');
-      }
-    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    await _accordeLeService(prefs, coupee);
 
     return coupee;
+  }
+
+  /// Met la notification et la cadence d'accord avec la réalité.
+  ///
+  /// 🔴 LE DIRECT S'AFFICHE ICI AUSSI : application fermée, c'est la seule façon
+  /// qu'a la personne de savoir que quelqu'un la suit.
+  Future<void> _accordeLeService(SharedPreferences prefs, bool coupee) async {
+    final direct = GeoService.directEnCours(prefs);
+    if (_localisationCoupeeAuCyclePrecedent == coupee &&
+        _directAuCyclePrecedent == (direct != null)) {
+      return;
+    }
+    _localisationCoupeeAuCyclePrecedent = coupee;
+    _directAuCyclePrecedent = direct != null;
+    final minutes = prefs.getInt(GeoService.cleIntervalle) ?? 5;
+    try {
+      await FlutterForegroundTask.updateService(
+        foregroundTaskOptions: GeoService.optionsService(direct != null
+            ? Duration(seconds: direct.secondes)
+            : Duration(minutes: minutes)),
+        notificationTitle: coupee
+            ? GeoService.titreServicePause
+            : direct != null
+                ? GeoService.titreServiceDirect
+                : GeoService.titreServiceActif,
+        notificationText: coupee
+            ? GeoService.texteServicePause
+            : direct != null
+                ? GeoService.texteServiceDirect
+                : GeoService.texteServiceActif(heartbeatMin: minutes),
+      );
+    } catch (e) {
+      debugPrint('[GeoBackground] libellé du service inchangé : $e');
+    }
   }
 
   Future<void> _releveEtEnvoie() async {
@@ -184,9 +207,11 @@ class _TacheGeo extends TaskHandler {
     final token = await TokenStorage().accessToken;
     if (token == null) return;
     try {
-      await ApiClient().post(
+      final r = await ApiClient().post(
           '/api/geo', jsonDecode(releve) as Map<String, dynamic>,
           bearer: token);
+      await GeoService.retientDirect(prefs, r['direct']);
+      await _accordeLeService(prefs, false);
       final restant = (prefs.getStringList(GeoService.cleFile) ?? <String>[])
         ..remove(releve);
       await prefs.setStringList(GeoService.cleFile, restant);

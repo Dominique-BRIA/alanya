@@ -11,6 +11,7 @@ import 'api_client.dart';
 import 'authed_api.dart';
 import 'geo_background.dart';
 import 'push_service.dart';
+import 'realtime_client.dart';
 
 /// Décision de l'utilisateur sur le suivi de position.
 ///
@@ -102,6 +103,60 @@ class GeoService {
   static String texteServiceActif({int seuilMetres = 75, int heartbeatMin = 5}) =>
       "Votre position est relevée tous les $seuilMetres m (ou $heartbeatMin min d'immobilité).";
 
+  /// Quelqu'un regarde la carte en ce moment (30/12/2026). La notification le
+  /// DIT : le suivi en direct n'est jamais secret.
+  static const titreServiceDirect = "Alanya Work — position suivie en direct";
+  static const texteServiceDirect =
+      "Une personne autorisée voit vos déplacements en ce moment.";
+
+  /// Jusqu'à quand le direct vaut, écrit pour les DEUX isolats. Passé cette
+  /// heure sans nouvelle du serveur, chacun revient seul au rythme normal.
+  static const cleDirectJusqua = 'geo_direct_jusqua_ms';
+  static const cleDirectSecondes = 'geo_direct_secondes';
+  static const cleDirectMetres = 'geo_direct_metres';
+
+  /// Le direct en cours, ou `null`.
+  static ({int secondes, int metres})? directEnCours(SharedPreferences prefs) {
+    final jusqua = prefs.getInt(cleDirectJusqua) ?? 0;
+    if (jusqua <= DateTime.now().millisecondsSinceEpoch) return null;
+    return (
+      secondes: prefs.getInt(cleDirectSecondes) ?? 20,
+      metres: prefs.getInt(cleDirectMetres) ?? 10,
+    );
+  }
+
+  /// Écrit ce que le serveur répond (`direct` de `/api/geo`). Rend l'état.
+  static Future<bool> retientDirect(SharedPreferences prefs, Object? brut) async {
+    if (brut is! Map || brut['actif'] != true) {
+      await prefs.remove(cleDirectJusqua);
+      return false;
+    }
+    int lire(String cle, int defaut, int min, int max) {
+      final v = brut[cle];
+      return v is num ? v.toInt().clamp(min, max) : defaut;
+    }
+
+    await prefs.setInt(cleDirectSecondes, lire('intervalleSec', 20, 10, 300));
+    await prefs.setInt(cleDirectMetres, lire('distanceM', 10, 5, 75));
+    await prefs.setInt(
+        cleDirectJusqua,
+        DateTime.now()
+            .add(Duration(seconds: lire('dureeSec', 120, 30, 600)))
+            .millisecondsSinceEpoch);
+    return true;
+  }
+
+  /// Les options du service de premier plan pour une cadence donnée.
+  static ForegroundTaskOptions optionsService(Duration periode) =>
+      ForegroundTaskOptions(
+        eventAction: ForegroundTaskEventAction.repeat(periode.inMilliseconds),
+        // Reprend après un redémarrage du téléphone : sans cela, la collecte
+        // s'arrêterait la nuit et ne repartirait qu'à la prochaine ouverture.
+        autoRunOnBoot: true,
+        allowWakeLock: true,
+        allowWifiLock: false,
+      );
+
   static const cleDerniereLat = 'geo_derniere_lat';
   static const cleDerniereLon = 'geo_derniere_lon';
   static const cleDernierReleveTimeMs = 'geo_dernier_releve_time_ms';
@@ -129,6 +184,12 @@ class GeoService {
     final lastTime = DateTime.fromMillisecondsSinceEpoch(lastTimeMs);
     final ecouleSec = timestamp.difference(lastTime).inSeconds;
 
+    // Suivi en direct : des relevés plus serrés, tant que quelqu'un regarde.
+    final direct = directEnCours(prefs);
+    if (direct != null) {
+      return distance >= direct.metres || ecouleSec >= direct.secondes - 2;
+    }
+
     if (distance >= seuilMetres || ecouleSec >= heartbeatMin * 60) {
       return true;
     }
@@ -147,6 +208,12 @@ class GeoService {
     await prefs.setDouble(cleDerniereLon, lon);
     await prefs.setInt(cleDernierReleveTimeMs, timestamp.millisecondsSinceEpoch);
   }
+
+  /// Vrai tant que quelqu'un suit cette personne en direct : l'accueil
+  /// l'affiche (30/12/2026).
+  final ValueNotifier<bool> suiviEnDirect = ValueNotifier(false);
+  Timer? _finDuDirect;
+  StreamSubscription<Map<String, dynamic>>? _ecoute;
 
   Timer? _minuteur;
   StreamSubscription<Position>? _positionStreamSub;
@@ -177,18 +244,79 @@ class GeoService {
 
   void init(AuthedApi api) => _api = api;
 
+  // ── Suivi en direct ──────────────────────────────────────────────────────
+
+  /// Le serveur prévient dès que quelqu'un ouvre ou ferme la carte.
+  void ecouter(RealtimeClient rt) {
+    _ecoute?.cancel();
+    _ecoute = rt.events.listen((e) {
+      if (e['type'] == 'geo_direct') unawaited(appliqueDirect(e));
+    });
+  }
+
+  /// Applique ce que dit le serveur : l'affichage ET la cadence, ensemble.
+  Future<void> appliqueDirect(Object? brut) async {
+    // Sans collecte en cours (refus, déconnexion), il n'y a rien à accélérer.
+    if (_userId == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final actif = await retientDirect(prefs, brut);
+    _finDuDirect?.cancel();
+    _finDuDirect = null;
+    if (actif) {
+      // Plus de nouvelles : la carte est fermée, ou le réseau est perdu.
+      final reste = (prefs.getInt(cleDirectJusqua) ?? 0) -
+          DateTime.now().millisecondsSinceEpoch;
+      _finDuDirect = Timer(Duration(milliseconds: reste > 0 ? reste : 0),
+          () => unawaited(appliqueDirect(null)));
+    }
+    if (suiviEnDirect.value == actif) return;
+    suiviEnDirect.value = actif;
+    debugPrint('[GeoService] suivi en direct : $actif');
+    // Localisation coupée : la relance reprendra la bonne cadence.
+    if (_minuteur == null) return;
+    await _armeLaCollecte();
+    await _demarreServicePremierPlan(_periode(prefs));
+  }
+
+  Duration _periode(SharedPreferences prefs) {
+    final direct = directEnCours(prefs);
+    return direct != null
+        ? Duration(seconds: direct.secondes)
+        : Duration(minutes: _intervalleMin);
+  }
+
+  Future<void> _demandeDirect() async {
+    try {
+      final r = await _api?.get('/api/geo');
+      await appliqueDirect(r?['direct']);
+    } catch (_) {
+      // Serveur injoignable, ou d'avant le direct : le prochain relevé le dira.
+    }
+  }
+
   // ── Consentement ─────────────────────────────────────────────────────────
 
   Future<ConsentementGeo> consentement(String userId) async {
     final prefs = await SharedPreferences.getInstance();
     switch (prefs.getString(_cleConsentement(userId))) {
       case 'accepte':
+      case _accepteDirect:
         return ConsentementGeo.accepte;
       case 'refuse':
         return ConsentementGeo.refuse;
       default:
         return ConsentementGeo.jamaisDemande;
     }
+  }
+
+  /// L'accord donné sur l'écran qui PARLE du suivi en direct.
+  static const _accepteDirect = 'accepte2';
+
+  /// La personne a accepté les relevés AVANT que le suivi en direct existe : on
+  /// ne la suit pas en direct sur cet accord-là, on le lui redemande.
+  Future<bool> accordDirectManquant(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_cleConsentement(userId)) == 'accepte';
   }
 
   /// Enregistre la décision localement **et la remonte au serveur**.
@@ -209,13 +337,14 @@ class GeoService {
   Future<void> enregistreConsentement(String userId, bool accepte) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
-        _cleConsentement(userId), accepte ? 'accepte' : 'refuse');
-    await _remonteConsentement(accepte);
+        _cleConsentement(userId), accepte ? _accepteDirect : 'refuse');
+    await _remonteConsentement(accepte, direct: accepte);
   }
 
-  Future<void> _remonteConsentement(bool accepte) async {
+  Future<void> _remonteConsentement(bool accepte, {required bool direct}) async {
     try {
-      await _api?.post('/api/geo/consentement', {'accepte': accepte});
+      await _api?.post('/api/geo/consentement',
+          {'accepte': accepte, 'version': direct ? 2 : 1});
     } catch (e) {
       // Réseau absent : la décision reste locale et sera ré-affirmée à la
       // prochaine connexion — `demarrer` la renvoie à chaque démarrage.
@@ -408,12 +537,13 @@ class GeoService {
     // échoue sur les permissions que la surveillance aura besoin de relancer.
     _userId = userId;
     _intervalleMin = intervalleMin > 0 ? intervalleMin : 5;
-    final periode = Duration(minutes: _intervalleMin);
+    final periode = _periode(await SharedPreferences.getInstance());
     // Déposée pour l'isolat, qui doit pouvoir rétablir le même libellé.
     await _memoriseIntervalle(_intervalleMin);
     // Ré-affirmée à chaque démarrage : c'est ce qui rattrape une remontée
     // perdue faute de réseau au moment du choix.
-    unawaited(_remonteConsentement(true));
+    unawaited(_remonteConsentement(true,
+        direct: !await accordDirectManquant(userId)));
     _surveilleLaLocalisation();
     if (!await demandePermissions()) {
       /*
@@ -459,27 +589,35 @@ class GeoService {
       return;
     }
 
-    // Écoute continue des déplacements >= 75 mètres via la position stream
-    _positionStreamSub?.cancel();
+    await _armeLaCollecte();
+    await _demarreServicePremierPlan(periode);
+    unawaited(_demandeDirect());
+    debugPrint('[GeoService] relevé démarré (seuil $seuilDeplacementMetresDefaut m / heartbeat $_intervalleMin min)');
+  }
+
+  /// (Re)pose l'écoute des déplacements et le relevé d'immobilité, à la cadence
+  /// du moment. Rappelable : l'ancienne écoute est remplacée.
+  Future<void> _armeLaCollecte() async {
+    final prefs = await SharedPreferences.getInstance();
+    final direct = directEnCours(prefs);
+    await _positionStreamSub?.cancel();
     _positionStreamSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
+      locationSettings: LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: seuilDeplacementMetresDefaut,
+        distanceFilter: direct?.metres ?? seuilDeplacementMetresDefaut,
       ),
     ).listen((position) {
       unawaited(_traiteNouvellePosition(position));
     });
 
-    // Un premier relevé heartbeat tout de suite au démarrage
+    // Un premier relevé tout de suite.
     unawaited(_releveHeartbeat());
 
-    // Minuteur récurrent (toutes les 5 min) pour vérifier le heartbeat d'immobilité
+    _minuteur?.cancel();
     _minuteur = Timer.periodic(
-      periode,
+      _periode(prefs),
       (_) => unawaited(_releveHeartbeat()),
     );
-    await _demarreServicePremierPlan(periode);
-    debugPrint('[GeoService] relevé démarré (seuil $seuilDeplacementMetresDefaut m / heartbeat $_intervalleMin min)');
   }
 
   Future<void> _memoriseIntervalle(int minutes) async {
@@ -526,6 +664,10 @@ class GeoService {
     // Sans cet oubli, la surveillance d'une session suivante pourrait relancer
     // la collecte au nom du compte qui vient de partir.
     _userId = null;
+    _finDuDirect?.cancel();
+    _finDuDirect = null;
+    suiviEnDirect.value = false;
+    await (await SharedPreferences.getInstance()).remove(cleDirectJusqua);
 
     /*
      * ⚠️ L'ORDRE COMPTE, ET IL A CHANGÉ : LE SERVICE D'ABORD, LA NOTIFICATION
@@ -575,18 +717,19 @@ class GeoService {
           onlyAlertOnce: true,
         ),
         iosNotificationOptions: const IOSNotificationOptions(),
-        foregroundTaskOptions: ForegroundTaskOptions(
-          eventAction: ForegroundTaskEventAction.repeat(periode.inMilliseconds),
-          // Reprend après un redémarrage du téléphone : sans cela, la collecte
-          // s'arrêterait la nuit et ne repartirait qu'à la prochaine ouverture.
-          autoRunOnBoot: true,
-          allowWakeLock: true,
-          allowWifiLock: false,
-        ),
+        foregroundTaskOptions: optionsService(periode),
       );
-      final titre = localisationCoupee ? titreServicePause : titreServiceActif;
-      final texte =
-          localisationCoupee ? texteServicePause : texteServiceActif();
+      final direct = suiviEnDirect.value;
+      final titre = localisationCoupee
+          ? titreServicePause
+          : direct
+              ? titreServiceDirect
+              : titreServiceActif;
+      final texte = localisationCoupee
+          ? texteServicePause
+          : direct
+              ? texteServiceDirect
+              : texteServiceActif();
 
       /*
        * ⚠️ DÉMARRER UN SERVICE DÉJÀ DÉMARRÉ N'EST PAS ANODIN : `startService`
@@ -597,6 +740,7 @@ class GeoService {
        */
       if (await FlutterForegroundTask.isRunningService) {
         await FlutterForegroundTask.updateService(
+          foregroundTaskOptions: optionsService(periode),
           notificationTitle: titre,
           notificationText: texte,
         );
@@ -692,11 +836,16 @@ class GeoService {
       // relevés faits application fermée disparaîtraient.
       await prefs.reload();
       var file = prefs.getStringList(cleFile) ?? <String>[];
+      Object? direct;
+      var envoye = false;
 
       while (file.isNotEmpty) {
         final brut = file.first;
         try {
-          await api.post('/api/geo', jsonDecode(brut) as Map<String, dynamic>);
+          final r = await api.post(
+              '/api/geo', jsonDecode(brut) as Map<String, dynamic>);
+          direct = r['direct'];
+          envoye = true;
         } on ApiException catch (e) {
           // 422 = relevé refusé (trop ancien, coordonnées invalides). Le
           // réessayer indéfiniment bloquerait toute la file derrière lui : on
@@ -707,6 +856,7 @@ class GeoService {
         file = (prefs.getStringList(cleFile) ?? <String>[])..remove(brut);
         await prefs.setStringList(cleFile, file);
       }
+      if (envoye) await appliqueDirect(direct);
     } catch (e) {
       // Réseau, session expirée : la file reste en place et repartira au
       // prochain relevé. C'est exactement ce pour quoi `collectedAt` existe.
