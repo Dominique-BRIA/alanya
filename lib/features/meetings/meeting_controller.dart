@@ -1272,9 +1272,16 @@ class MeetingController extends ChangeNotifier {
       connectedSince = DateTime.now();
       // Démarré ICI et non dans join : tant que le flux local n'est pas prêt,
       // il n'y a rien à protéger. Ne fait rien hors Android.
+      //
+      // 🐛 `video:` MANQUAIT (25/12/2026). Sans ce type, Android retire
+      // l'accès à la caméra dès qu'on quitte l'écran — fenêtre flottante
+      // comprise. Les appels le passent depuis le 06/11 ; les réunions, non,
+      // alors qu'elles filment tout autant.
       CallForegroundService.demarrer(
         titre: activeObjet ?? "Réunion en cours",
+        video: activeIsVideo,
       );
+      // L'écran, lui, est gardé allumé dès l'entrée (vidéo ou non).
     }
     notifyListeners();
   }
@@ -1924,8 +1931,17 @@ class MeetingController extends ChangeNotifier {
   }
 
   void _clear() {
-    _stopTicker();
+    /*
+     * ⚠️ LE RELÂCHEMENT EST ICI, ET NON DANS CHAQUE SORTIE. On quitte une
+     * réunion par quatre chemins — `leave`, `meeting_ended`, `meeting_kicked`,
+     * et le démontage silencieux — et tous passent par ici. Le poser dans les
+     * quatre reviendrait à l'oublier dans le cinquième.
+     *
+     * Relâcher un verrou qu'on ne tient pas ne fait rien : `ProximiteAppel`
+     * suit son propre état.
+     */
     unawaited(ProximiteAppel.garderEcranAllume(false));
+    _stopTicker();
     isActive = false;
     activeMeetingId = null;
     activeRoom = null;
