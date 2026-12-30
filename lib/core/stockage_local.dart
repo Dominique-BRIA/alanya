@@ -79,8 +79,9 @@ class StockageLocal {
   static Future<void> viderMedias() => MediaCache.clear();
 
   /// Vide le dossier temporaire, sauf les fichiers trop récents (voir
-  /// [_ageMinimum]). Les dossiers devenus vides sont retirés.
-  static Future<void> viderTemporaires() async {
+  /// [_ageMinimum]). Les dossiers devenus vides sont retirés. [tout] : même les
+  /// récents, quand un compte doit quitter ce téléphone.
+  static Future<void> viderTemporaires({bool tout = false}) async {
     final tmp = await getTemporaryDirectory();
     if (!await tmp.exists()) return;
     final limite = DateTime.now().subtract(_ageMinimum);
@@ -88,7 +89,9 @@ class StockageLocal {
     await for (final e in tmp.list(recursive: true, followLinks: false)) {
       try {
         if (e is File) {
-          if ((await e.lastModified()).isBefore(limite)) await e.delete();
+          if (tout || (await e.lastModified()).isBefore(limite)) {
+            await e.delete();
+          }
         } else if (e is Directory) {
           dossiers.add(e);
         }

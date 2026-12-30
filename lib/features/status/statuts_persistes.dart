@@ -124,6 +124,18 @@ class StatutsPersistes {
     }
   }
 
+  /// Oublie tout ce qui attendait : le compte quitte ce téléphone.
+  static Future<void> toutOublier() async {
+    try {
+      await (await _base()).delete('statuts');
+    } catch (_) {}
+    try {
+      final d = await _racine();
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {}
+    _dossier = null;
+  }
+
   static Future<void> oublier(String id) async {
     Map<String, dynamic>? meta;
     try {

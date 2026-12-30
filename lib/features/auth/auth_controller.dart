@@ -17,6 +17,7 @@ import '../../core/memoire_langues.dart';
 import '../../core/conversation_cache.dart';
 import '../../core/message_cache.dart';
 import '../../core/device_registry.dart';
+import '../../core/effacement_distant.dart';
 import '../../core/geo_service.dart';
 import '../../core/push_service.dart';
 import '../../core/realtime_client.dart';
@@ -156,6 +157,11 @@ class AuthController extends ChangeNotifier {
   /// ce téléphone depuis un autre appareil (le web, le plus souvent).
   static const raisonDissociation = "dissociation";
 
+  static const messageBlocage =
+      "Votre compte a été suspendu. Contactez votre administrateur.";
+  static const messageEffacement =
+      "Votre compte a été suspendu et ses données ont été effacées de ce téléphone. Contactez votre administrateur.";
+
   StreamSubscription<Map<String, dynamic>>? _revocationSub;
 
   StreamSubscription<ApiException>? _verdictsSub;
@@ -174,12 +180,24 @@ class AuthController extends ChangeNotifier {
     if (!sessionMorteApresEchec(e)) return;
     _fermetureEnCours = true;
     try {
+      // La session a peut-être été fermée pour effacer ce téléphone.
+      if (await _effacerSurOrdre()) return;
       messageDeconnexion = messageFermeture(e.code);
       await logout();
     } finally {
       _fermetureEnCours = false;
     }
   }
+
+  /// Exécute un ordre d'effacement venu de l'administration, s'il y en a un.
+  /// Vrai si le compte ouvert vient d'être effacé et fermé.
+  Future<bool> _effacerSurOrdre() => EffacementDistant.appliquer(
+        ouvert: () => user?.id,
+        fermer: () async {
+          messageDeconnexion = messageEffacement;
+          await logout(garder: false);
+        },
+      );
 
   /// Déconnexion à distance : une autre session du compte a révoqué un
   /// appareil. Chaque client compare l'identifiant reçu au sien ; seul celui
@@ -206,6 +224,13 @@ class AuthController extends ChangeNotifier {
       // l'écran de connexion sans explication — et son utilisateur, en
       // voulant se reconnecter, découvrirait qu'il le peut : le compte est
       // libre. Il doit savoir que c'était voulu.
+      if (e["raison"] == EffacementDistant.raison) {
+        if (await _effacerSurOrdre()) return;
+      }
+      if (e["raison"] == EffacementDistant.raison ||
+          e["raison"] == EffacementDistant.raisonBlocage) {
+        messageDeconnexion = messageBlocage;
+      }
       if (e["raison"] == raisonDissociation) {
         messageDeconnexion =
             "Ce téléphone a été dissocié de votre compte depuis un autre appareil.";
@@ -232,6 +257,13 @@ class AuthController extends ChangeNotifier {
   /// - En cas d'échec total, on efface et on passe en unauthenticated
   /// - On restaure aussi le profil utilisateur en cache pour un affichage instantané
   Future<void> bootstrap() async {
+    await _restaurer();
+    // SANS ATTENDRE : le premier écran n'a pas à attendre le réseau. L'ordre
+    // concerne aussi un compte gardé ici mais déconnecté.
+    unawaited(_effacerSurOrdre());
+  }
+
+  Future<void> _restaurer() async {
     try {
       // 1. Restaure le profil en cache pour un démarrage instantané (optionnel)
       final cachedUser = await _storage.userJson;

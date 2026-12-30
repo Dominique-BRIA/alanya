@@ -1,3 +1,4 @@
+import '../../core/effacement_distant.dart';
 import '../../core/device_registry.dart';
 import '../../core/api_client.dart';
 import '../../models/auth_user.dart';
@@ -179,6 +180,9 @@ class AuthRepository {
   /// Connexion par email OU numéro public à 6 chiffres.
   Future<AuthSession> login(
       {required String identifier, required String password}) async {
+    // Un ordre d'effacement resté en attente passe AVANT : sinon un compte
+    // bloqué puis réactivé retrouverait ici les données qu'on voulait effacer.
+    await EffacementDistant.appliquer();
     // `deviceId` rattache la session à cet appareil : c'est ce qui permet de la
     // révoquer depuis « Appareils connectés ». Sans lui, le serveur sait à quel
     // compte appartient le jeton, mais pas depuis quel appareil il a été émis.

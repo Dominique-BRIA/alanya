@@ -147,6 +147,18 @@ class EnvoisPersistes {
   }
 
   /// Oublie un envoi : sa ligne et ses fichiers.
+  /// Oublie tout ce qui attendait : le compte quitte ce téléphone.
+  static Future<void> toutOublier() async {
+    try {
+      await (await _base()).delete('envois');
+    } catch (_) {}
+    try {
+      final d = await _racine();
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {}
+    _dossier = null;
+  }
+
   static Future<void> oublier(String tempId) async {
     try {
       final db = await _base();

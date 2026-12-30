@@ -58,7 +58,12 @@ class OutboxEntry {
 /// audio, vidéo) nécessitent un upload multipart qui n'est pas rejouable
 /// simplement — on garde le comportement actuel "erreur si offline".
 class Outbox extends ChangeNotifier {
+  /// La file de l'application, s'il y en a une d'ouverte (voir [vider]).
+  static Outbox? _courante;
+  static const _nomBase = 'alanya_outbox.db';
+
   Outbox(this._chat, this._conn) {
+    _courante = this;
     _conn.addListener(_onConnChange);
     _load();
   }
@@ -83,7 +88,7 @@ class Outbox extends ChangeNotifier {
     if (_db != null) return _db!;
     final dbPath = await getDatabasesPath();
     _db = await openDatabase(
-      p.join(dbPath, 'alanya_outbox.db'),
+      p.join(dbPath, _nomBase),
       version: 1,
       onCreate: (db, _) async {
         await db.execute('''
@@ -264,6 +269,13 @@ class Outbox extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  /// Oublie les messages en attente, que la file soit ouverte ou non.
+  static Future<void> vider() async {
+    final file = _courante;
+    if (file != null) return file.clear();
+    await deleteDatabase(p.join(await getDatabasesPath(), _nomBase));
   }
 
   Future<void> clear() async {

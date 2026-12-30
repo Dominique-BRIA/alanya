@@ -208,6 +208,17 @@ class ComptesTelephone {
         }
       });
 
+  /// Efface tout ce que ce téléphone garde du compte [id], ouvert ou rangé,
+  /// et le retire de la liste (voir `EffacementDistant`).
+  static Future<void> effacer(String id) async {
+    await _tour(() async {
+      final prefs = await SharedPreferences.getInstance();
+      // Ses fichiers sont en place, et non dans son rangement.
+      if (prefs.getString(_cleActif) == id) await _toutEffacer();
+    });
+    await retirer(id);
+  }
+
   /* ══════════════ RANGER, REPRENDRE ══════════════ */
 
   static Future<Directory> _dossier(String id) async =>

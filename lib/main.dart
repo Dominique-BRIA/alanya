@@ -22,6 +22,7 @@ import 'core/locale_controller.dart';
 import 'core/outbox.dart';
 import 'core/presence_store.dart';
 import 'core/device_registry.dart';
+import 'core/effacement_distant.dart';
 import 'core/push_service.dart';
 import 'core/realtime_client.dart';
 import 'core/service_transferts.dart';
@@ -141,6 +142,7 @@ void main() async {
   // Registre des appareils : simple câblage, aucun appel réseau ici.
   // L'enregistrement a lieu à l'authentification (voir AuthController).
   DeviceRegistry.instance.init(api: api, storage: storage);
+  EffacementDistant.init(api);
   // Relevé de position : simple câblage. Rien ne démarre ici — c'est le serveur
   // qui dira si ce compte est concerné, et l'utilisateur qui devra l'accepter.
   GeoService.instance.init(authedApi);
