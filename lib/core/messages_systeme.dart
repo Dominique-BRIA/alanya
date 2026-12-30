@@ -144,6 +144,11 @@ String composerMessageSysteme(
       return tr(context, 'system_capture_ecran')
           .replaceFirst("{actor}", acteur);
 
+    // Un numéro relié à l'API (30/12/2026) : son logiciel lit la discussion.
+    case "numero_logiciel":
+      return tr(context, 'system_numero_logiciel')
+          .replaceFirst("{actor}", acteur);
+
     default:
       return "";
   }
